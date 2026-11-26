@@ -18,13 +18,15 @@
 // Photo rows record `furniture` (the woven assemblies' box + panel count)
 // and `assumedLine` (the "Assumed:" line the picture rule asks for).
 
-import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+import { readFileSync, appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { FAKE_SVG } from './prompts.mjs';
 const HERE = new URL('./', import.meta.url).pathname;
 import { makeCallModel, INFRA_OUTCOME } from './model-call.mjs';
 
 const promptsPath = process.argv[2] ?? './prompts.mjs';
 const outPath = process.argv[3] ?? './results.jsonl';
+// nightly result files (runs/<day>-results.jsonl) get a sibling runs/<day>-recipes/ directory
+const RECIPE_DIR = /-results\.jsonl$/.test(outPath) && !/photo/.test(outPath) ? new URL(outPath.replace(/-results\.jsonl$/, '-recipes/'), import.meta.url).pathname : null;
 const PROMPTS = promptsPath.endsWith('.json')
   ? JSON.parse(readFileSync(new URL(promptsPath, import.meta.url).pathname, 'utf8'))
   : (await import(new URL(promptsPath, import.meta.url).href)).PROMPTS;
@@ -236,6 +238,11 @@ async function probe(p) {
       rec.declined.length ? 'DECLINED' :
       rec.skipped.length && !rec.applied.length ? 'ALL_SKIPPED' :
       rec.verified ? 'FULFILLED' : 'FULFILLED_UNVERIFIED';
+    // the recipe the turn ended with, beside the results file (never IN the
+    // row — triage reads rows): gallery.mjs photographs it in the real app
+    if (rec.verified && RECIPE_DIR) {
+      try { mkdirSync(RECIPE_DIR, { recursive: true }); writeFileSync(`${RECIPE_DIR}${String(p.id).replace(/[^\w.-]+/g, '-')}.json`, JSON.stringify(out.recipe)); } catch { /* a picture is optional */ }
+    }
     return rec;
   } catch (e) {
     // infra = the network/API gave out after bounded retries — the prompt

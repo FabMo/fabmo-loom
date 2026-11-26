@@ -2574,6 +2574,23 @@ async function loadGuests() {
   const pending = loadJob();
   if (pending?.id && pending.pass && pending.utterance) generate(pending);
   else clearJob();
+  // ?open=<key>: a build from the gallery (app/gallery.html). Exactly
+  // "Open recipe" with a file the nightly probe saved — same migrate, same
+  // weave, same verifier. The key is a file name, never a path.
+  const openKey = new URLSearchParams(location.search).get('open');
+  if (openKey && /^[\w.-]{1,120}$/.test(openKey) && !pending?.id) {
+    fetch(`gallery/recipes/${openKey}.json`).then(r => (r.ok ? r.json() : Promise.reject())).then((doc) => {
+      recipe = migrateRecipe(doc);
+      modelChips = [];
+      controlValues = controlDefaults(recipe);
+      persist();
+      renderControls();
+      runAndRender();
+      closeIntro();
+      addTurn(`Opened a build from the <a href="gallery.html">gallery</a>${recipe.name ? `: "${escapeHtml(recipe.name)}"` : ''}. Ask for a change, or move a slider.`);
+    }).catch(() => addTurn('That gallery build is no longer on the shelf.', true))
+      .finally(() => history.replaceState(null, '', location.pathname));
+  }
   // first visit, empty loom → open the story unprompted, exactly once
   if (!(recipe.pipeline ?? []).length && !localStorage.getItem('loom:introSeen')) {
     $('introOverlay').style.display = 'flex';

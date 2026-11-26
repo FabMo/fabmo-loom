@@ -96,6 +96,20 @@
       opacity: .75;
     }
 
+    /* links in the header strip take the strip's own text color (the browser's
+       blue / visited purple is unreadable on the navy bar, in any theme) */
+    header .sub a,
+    header .sub a:visited {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    header .sub a:hover {
+      opacity: 1;
+      text-decoration-thickness: 2px;
+    }
+
     header .spacer {
       flex: 1;
     }
@@ -624,7 +638,7 @@
     <img src="../assets/loom-logo.jpg" alt="FabMo Loom">
     <div>
       <h1>FabMo Loom</h1>
-      <div class="sub">A ShopBot Project · <span id="app-version">v0.117</span> · <a href="mobile.html" title="Photo → cut file, trimmed down for a phone">phone version</a></div>
+      <div class="sub">A ShopBot Project · <span id="app-version">v0.118</span> · <a href="gallery.html" title="Pictures of what Loom has built, each above the sentence that asked for it">gallery</a> · <a href="mobile.html" title="Photo → cut file, trimmed down for a phone">phone version</a></div>
     </div>
     <div class="spacer"></div>
     <button id="shopBtn" title="Machine cut area, material sheets, and the tool rack — system facts, set once"

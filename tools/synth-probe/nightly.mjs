@@ -24,8 +24,8 @@
 // Its rows join triage and the corpus like any other; the run-log line
 // carries its own tallies (outcomes, fidelity, size honored, Assumed line).
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { spawnSync, spawn } from 'node:child_process';
 import { isInfraRow, INFRA_OUTCOME } from './model-call.mjs';
 
 const HERE = new URL('./', import.meta.url).pathname;
@@ -114,9 +114,13 @@ const parseJson = (text) => {
 // across workers; a timeout still gets its own note and the night goes on.
 if (!retriage && !photosOnly) {
   log('corpus regression check…');
-  const corpus = runNode('test-corpus.mjs', { timeout: 55 * 60_000 });
+  // 180 min: the replay is ~2 s of verifier per row on this 2-core box and the
+  // corpus grows ~30 rows a night — it crossed the old 55-min window on
+  // 2026-11-12 and three nights went unchecked. The check is free; let it finish.
+  const CORPUS_LIMIT_MIN = 180;
+  const corpus = runNode('test-corpus.mjs', { timeout: CORPUS_LIMIT_MIN * 60_000 });
   if (corpus.timedOut) {
-    attention.push(`corpus check TIMED OUT after 55 min — not a regression (nothing was judged); the corpus has outgrown the window: shard wider or raise the limit. Live probes ran.`);
+    attention.push(`corpus check TIMED OUT after ${CORPUS_LIMIT_MIN} min — not a regression (nothing was judged); the corpus has outgrown the window: shard wider or raise the limit. Live probes ran.`);
     log('corpus check timed out — continuing');
   } else if (corpus.code !== 0) {
     const lines = corpus.out.split('\n').filter(l => l.includes('REGRESSION'));
@@ -308,6 +312,13 @@ catch (e) { log(`exemplars-build skipped: ${String(e?.message ?? e).slice(0, 120
 try { log(runNode('autoprompt.mjs').out.trim().split('\n').pop()); }
 catch (e) { log(`autoprompt skipped: ${String(e?.message ?? e).slice(0, 120)}`); }
 
+// ---- 6c. the gallery: last night's verified builds, photographed in the real app
+// (app/gallery.html). A picture is optional — a failure here is logged, never an alarm.
+if (!retriage && !photosOnly && !dry && results.length) {
+  try { log(runNode('gallery.mjs', DAY, { timeout: 45 * 60_000 }).out.trim().split('\n').pop()); }
+  catch (e) { log(`gallery skipped: ${String(e?.message ?? e).slice(0, 120)}`); }
+}
+
 finish(tri.runNote);
 
 // ---- 7+8. run log + attention ---------------------------------------------
@@ -349,5 +360,16 @@ function finish(note) {
     log(`ATTENTION → runs/ATTENTION-${DAY}.md`);
   }
   log(`done: ${outcomes}; $${cost}; ${note}`);
+  // ---- 9. hand over to the unattended fix run (autofix.mjs): diagnose any
+  // regression flag of tonight, then try the top authoring/robustness class
+  // in a throwaway worktree. Detached — it runs for hours and reports under
+  // runs/autofix/; this process is done. Never on a re-triage or a dry run.
+  if (!retriage && !photosOnly && !dry && process.env.AUTOFIX !== 'off') {
+    try {
+      const fd = openSync(`${RUNS}autofix.log`, 'a');
+      spawn(process.execPath, ['autofix.mjs', '--nightly', DAY], { cwd: HERE, detached: true, stdio: ['ignore', fd, fd] }).unref();
+      log('autofix started in the background → runs/autofix.log');
+    } catch (e) { log(`autofix not started: ${String(e?.message ?? e).slice(0, 120)}`); }
+  }
   process.exit(attention.length ? 2 : 0);
 }

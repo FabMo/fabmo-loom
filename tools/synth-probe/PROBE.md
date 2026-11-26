@@ -141,6 +141,9 @@ do not manufacture significance.
   calls fail. Never loop on failures.
 - Never commit, never push, never edit files outside `tools/synth-probe/`
   (ledger.md, runs/, corpus.jsonl, cursor). App code is out of bounds.
+  Two things write elsewhere, both generated data and neither app code:
+  `gallery.mjs` fills `app/gallery/`, and `autofix.mjs` works in a
+  throwaway worktree outside the repo (see the last two sections).
 - Funnel utterances are user data: quote them in ledger.md only as far
   as needed to identify the class (decline rows are kept verbatim by
   design — see INTENT.md's PII stance — but the ledger is the summary,
@@ -252,3 +255,50 @@ change nothing". The nightly only regenerates the queue.
 `node autoprompt.mjs <class>` rewrites and prints one brief;
 `--top N` changes how many are written. Funnel evidence appears as counts
 and query ids only.
+
+## Unattended fix runs (2026-11-26)
+
+Until this date every fix waited for an attended session, and the top of the
+fix-prompt queue did not move for weeks: the approval step was always "go
+ahead", so it added delay and no information. The gate moved from before the
+work to after it. `autofix.mjs` (header = the full procedure) is started by
+the nightly as its last, detached step and logs to `runs/autofix.log`:
+
+1. **Diagnose flags.** For each `shippedRegressions` row of tonight's triage a
+   read-only agent replays the row and appends a cause to
+   `runs/ATTENTION-<day>.md` (code regression / authoring slip / mislabel /
+   probe artifact).
+2. **One fix run** — every night through 2026-12-03, then Thursdays only
+   (`DAILY_UNTIL` / `WEEKLY_ON` in `autofix.mjs`; diagnosis stays nightly). The top OPEN class that is `authoring` or `robustness`,
+   seen in the last 14 days and not tried in the last 14, gets its brief run
+   by a headless agent in a throwaway worktree
+   (`contributors/brian.o/.loom-autofix/`), never in the working tree — the
+   working tree is the live site. Capability gaps are never picked: what to
+   build is a person's call.
+3. **Judged by the harness, not by the agent.** Tests that passed before must
+   still pass; the full corpus must show 0 regressions; up to six of the
+   class's own prompts are re-asked through `probe.mjs` and compared with
+   the night they were recorded; the live tree must be byte-identical before
+   and after.
+4. **Result, not plan.** `runs/autofix/<day>-<class>/REPORT.md` (verdict,
+   before/after table, tests, the agent's account in `RESULT.md`) plus
+   `fix.patch`; one line per run in `runs/autofix/QUEUE.md`. Nothing is
+   applied, committed or pushed. Verdicts: READY TO APPLY · PASSES, BUT NO
+   PROMPT IMPROVED · NEEDS A PERSON · FAILED A CHECK · NO CHANGE.
+
+**Still attended, whatever the tests say** (verdict NEEDS A PERSON): a diff
+that touches `ir/verify.js`, `ir/machinability.js`, the corpus or its
+harness, `AGENTS.md`, `package.json`; that mentions `MACHINABILITY_LEVELS`,
+`checkClaims`, `allowOverlap` or the scope tokens; or that removes lines from
+an existing test. `AUTOFIX=off` in the crontab line switches the step off.
+
+## The gallery (2026-11-26)
+
+`gallery.mjs` (nightly step 6c) loads each verified synthetic build's final
+recipe into the SERVED app with puppeteer, waits for the page's own verdict,
+and photographs the 3D preview: `app/gallery/` (generated, gitignored) behind
+`app/gallery.html`, linked from both Loom pages. A card is the picture above
+the ask; "Open this build in Loom" is `./?open=<key>`. Funnel rows (real
+users' words) and picture rows never go in. `probe.mjs` saves the final
+recipe to `runs/<day>-recipes/<id>.json` for it; older nights are rebuilt
+from the recorded actions (`node gallery.mjs --days 14`).

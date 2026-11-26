@@ -1397,9 +1397,9 @@ export const CATALOG = {
   },
 
   bore_hole: {
-    doc: 'Drill round HOLES — a hang hole for a tag, mounting/screw holes, dowel holes, or a whole PATTERN of holes. Peck-plunges an endmill (plus one orbit per depth pass when the hole is larger than the bit) so each hole comes out the designed size; through the stock by default. Holes must be between 1× and 3× the bit diameter (a wider recess is pocket_shape\'s job). THREE ways to place: (1) position — relative to the content machined so far ("above" is the classic hang hole; "corners" places FOUR around it); (2) along — a shape id from the shapes section: "count" holes spaced EVENLY BY ARC LENGTH along it (an open curve runs end to end, endMargin inset; a closed shape\'s outline goes evenly around — bolt circles). "Five holes along the arch centerline" is a one-line open curve shape (the mid-radius arc) plus along: that id, count: 5 — the machine does the spacing math, and the pattern rides the same sliders as the shape; (3) at — EXPLICIT centers as semicolon-separated "x y" pairs in the working frame, {arithmetic} allowed, for irregular layouts. Holes must land INSIDE the part a later cutout frees (its fit check refuses strays).',
+    doc: 'Drill round HOLES — a hang hole for a tag, mounting/screw holes, dowel holes, or a whole PATTERN of holes. Peck-plunges an endmill (plus one orbit per depth pass when the hole is larger than the bit) so each hole comes out the designed size; through the stock by default. A hole can be ANY size from the bit diameter up: up to 3× the bit it is bored (one orbit per pass); wider than that the whole circle is milled away in rings with the same bit (slower, and no loose slug is left), so never decline or shrink a large hole — a 2" cup hole with a 1/4" bit is fine. Only a hole SMALLER than the bit is refused. THREE ways to place: (1) position — relative to the content machined so far ("above" is the classic hang hole; "corners" places FOUR around it); (2) along — a shape id from the shapes section: "count" holes spaced EVENLY BY ARC LENGTH along it (an open curve runs end to end, endMargin inset; a closed shape\'s outline goes evenly around — bolt circles). "Five holes along the arch centerline" is a one-line open curve shape (the mid-radius arc) plus along: that id, count: 5 — the machine does the spacing math, and the pattern rides the same sliders as the shape; (3) at — EXPLICIT centers as semicolon-separated "x y" pairs in the working frame, {arithmetic} allowed, for irregular layouts. Holes must land INSIDE the part a later cutout frees (its fit check refuses strays).',
     params: {
-      diameter: { type: 'number', default: 0.25, min: 0.05, max: 1, doc: 'finished hole diameter, inches', bindable: true },
+      diameter: { type: 'number', default: 0.25, min: 0.05, max: 48, doc: 'finished hole diameter, inches — any size from the bit diameter up', bindable: true },
       position: { type: 'string', default: 'above', doc: '"above", "below", "left", "right", or "center" of the content so far, or "corners" (4 holes around it); ignored when "along" or "at" is set' },
       along: { type: 'string', default: '', doc: 'a shape id to space holes along (open curve: end to end; closed shape: evenly around its outline)' },
       count: { type: 'number', default: 5, min: 1, max: 100, doc: 'along only: how many holes', bindable: true },
@@ -1412,9 +1412,11 @@ export const CATALOG = {
     },
     run(p, ctx) {
       const r = p.diameter / 2;
-      if (p.diameter > 3 * p.toolDiameter + 1e-9) {
-        return { error: `a ${p.diameter}" hole is more than 3× the ${p.toolDiameter}" bit — one bore orbit would leave a core standing; use a bigger bit, or pocket_shape for a wide recess` };
-      }
+      // Wider than 3× the bit, one bore orbit would leave a core standing.
+      // That used to be refused ("use pocket_shape") — a trap, not a limit:
+      // a hole can be any size (Brian, 2026-11-26). The circle is cleared in
+      // rings with the same bit instead, exactly as the part verb does it.
+      const wide = p.diameter > 3 * p.toolDiameter + 1e-9;
       const b = ctx.contentBBox;
       const c = contentCenter(ctx);
       let centers;
@@ -1465,15 +1467,20 @@ export const CATALOG = {
       const rings = [];
       const warnings = [...alongWarnings];
       for (const q of centers) {
-        const g = generateBore({ centerX: q.x, centerY: q.y, radius: r }, { diameter: p.toolDiameter }, {
-          totalDepth: depth, depthPerPass: passFor(ctx, p.toolDiameter, 0.125), safeZ: ctx.safeZ,
-        });
+        const g = wide
+          ? generatePocket({ outer: ccw(circleRing(q.x, q.y, r)), holes: [] }, { diameter: p.toolDiameter }, {
+            stepoverPct: 40, totalDepth: depth, depthPerPass: passFor(ctx, p.toolDiameter, 0.125), safeZ: ctx.safeZ, feedRate: p.feedRate, plungeRate: 30,
+          })
+          : generateBore({ centerX: q.x, centerY: q.y, radius: r }, { diameter: p.toolDiameter }, {
+            totalDepth: depth, depthPerPass: passFor(ctx, p.toolDiameter, 0.125), safeZ: ctx.safeZ,
+          });
         if (!g.moves.length) {
           return { error: `bore_hole: ${g.warnings[0] ?? 'nothing to cut'} — use a smaller bit or a bigger hole` };
         }
+        if (wide && moves.length) moves.push({ type: 'rapid', z: ctx.safeZ });   // pocket moves end at depth; lift before the next hole
         moves.push(...g.moves);
         rings.push(...g.target.rings);
-        warnings.push(...g.warnings);
+        warnings.push(...(g.warnings ?? []));
       }
       noteContent(ctx, rings);
       const bbox = rings.flat().reduce((a, q) => ({

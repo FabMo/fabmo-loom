@@ -1,0 +1,42 @@
+// Gallery comments (intent/gallery-comments.js): what an anonymous stranger
+// can and cannot do with a public text box. No server, no network.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { GalleryComments } from '../intent/gallery-comments.js';
+let failures = 0;
+const ok = (c, m) => { if (c) console.log(`  ✓ ${m}`); else { failures++; console.log(`  ✗ FAIL ${m}`); } };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-'));
+const file = path.join(dir, 'c.jsonl'), indexFile = path.join(dir, 'index.json');
+fs.writeFileSync(indexFile, JSON.stringify({ cards: [{ key: '2026-11-26-shelf' }] }));
+const gc = new GalleryComments({ file, indexFile, log: {} });
+let t = Date.parse('2026-11-26T12:00:00Z');
+console.log('=== gallery comments ===');
+const a = gc.add({ key: '2026-11-26-shelf', name: ' Ada ', text: 'Nice shelf.\n\n\n\nWould <b>cut</b> it.', ip: '1.1.1.1' }, t);
+ok(a.ok && a.comment.name === 'Ada' && a.comment.text === 'Nice shelf.\n\nWould <b>cut</b> it.', 'a plain comment is stored as text, trimmed, blank runs collapsed (markup is just characters)');
+ok(gc.list().length === 1 && !('from' in gc.list()[0]) && !fs.readFileSync(file, 'utf8').includes('1.1.1.1'), 'the list carries no address, and the file never holds one');
+ok(gc.add({ key: 'no-such-build', text: 'hello', ip: '1.1.1.1' }, t).status === 404, 'a build that is not on the shelf is refused');
+ok(gc.add({ key: '../../etc/passwd', text: 'hello', ip: '1.1.1.1' }, t).status === 404, 'a key that is a path is refused');
+ok(gc.add({ key: '2026-11-26-shelf', text: ' ', ip: '1.1.1.1' }, t).status === 400, 'an empty comment is refused');
+ok(gc.add({ key: '2026-11-26-shelf', text: 'x'.repeat(801), ip: '1.1.1.1' }, t).status === 400, 'an over-long comment is refused, not silently cut');
+for (const text of ['see http://spam.example/x', 'visit www.cheap-bits.biz now', 'cheapbits.ru has it'])
+  ok(gc.add({ key: '2026-11-26-shelf', text, ip: '1.1.1.1' }, t).status === 400, `a link is refused: "${text}"`);
+ok(gc.add({ key: '2026-11-26-shelf', text: 'A 0.25 in. bit would leave the slots tight. Use 3/8.', ip: '1.1.1.1' }, t).ok, 'shop talk with decimals and full stops is not mistaken for a link');
+const trap = gc.add({ key: '2026-11-26-shelf', text: 'buy now', website: 'x', ip: '9.9.9.9' }, t);
+ok(trap.ok && trap.dropped && gc.list().length === 2, 'the bot trap answers ok and keeps nothing');
+for (let i = 0; i < 3; i++) gc.add({ key: '2026-11-26-shelf', text: `more ${i}`, ip: '1.1.1.1' }, t);
+ok(gc.add({ key: '2026-11-26-shelf', text: 'sixth', ip: '1.1.1.1' }, t).status === 429, 'the sixth comment in an hour from one address is refused');
+ok(gc.add({ key: '2026-11-26-shelf', text: 'someone else', ip: '2.2.2.2' }, t).ok, 'another address is not affected');
+ok(gc.add({ key: '2026-11-26-shelf', text: 'an hour on', ip: '1.1.1.1' }, t + 3601e3).ok, 'the hour rolls');
+const capped = new GalleryComments({ file: path.join(dir, 'd.jsonl'), indexFile, limits: { perApp: 2 }, log: {} });
+capped.add({ key: '2026-11-26-shelf', text: 'one', ip: 'a' }, t); capped.add({ key: '2026-11-26-shelf', text: 'two', ip: 'b' }, t);
+ok(capped.add({ key: '2026-11-26-shelf', text: 'three', ip: 'c' }, t).status === 429, 'the app-wide daily ceiling holds across addresses');
+const n = gc.list().length;
+ok(gc.hide(a.comment.id) && gc.list().length === n - 1 && gc.read().length === n, 'hide takes a comment off the page and keeps the record');
+ok(gc.show(a.comment.id) && gc.list().length === n, 'show puts it back');
+const held = new GalleryComments({ file: path.join(dir, 'e.jsonl'), indexFile, moderate: true, log: {} });
+const h = held.add({ key: '2026-11-26-shelf', text: 'wait for review', ip: 'a' }, t);
+ok(h.held && held.list().length === 0 && held.show(h.comment.id) && held.list().length === 1, 'moderate mode holds a comment until it is shown');
+const ro = new GalleryComments({ file: '/proc/nope/c.jsonl', indexFile, log: {} });
+ok(ro.add({ key: '2026-11-26-shelf', text: 'hello', ip: 'a' }, t).status === 503, 'an unwritable store refuses honestly');
+fs.rmSync(dir, { recursive: true, force: true });
+console.log(failures ? `\n${failures} FAILURE(S)` : '\nall gallery-comment checks pass');
+process.exit(failures ? 1 : 0);

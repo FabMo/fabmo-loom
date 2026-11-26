@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loom gallery — what people asked for, what it built</title>
+  <link rel="icon" type="image/jpeg" href="../assets/loom-logo.jpg">
+  <link rel="stylesheet" href="../../ui_testbed/themes/tokens.css">
+  <link rel="stylesheet" href="../../ui_testbed/themes/components.css">
+  <style>
+    :root {
+      --navy: #1b2a6b; --bg: #f7f6f2; --panel: #ffffff; --ink: #22263a; --mut: #6a7086;
+      --ok: #1a7f4b; --amber: #8a6d1a; --line: #e3e1d8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    header { background: var(--navy); color: #fff; padding: 18px 22px; }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; opacity: .85; max-width: 70ch; }
+    header a { color: #fff; }
+    main { max-width: 1320px; margin: 0 auto; padding: 16px 18px 60px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 6px; }
+    .bar input[type=search] { flex: 1 1 220px; max-width: 360px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--panel); color: var(--ink); }
+    .chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 12px; font: inherit; cursor: pointer; }
+    .chip[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .count { color: var(--mut); font-size: 13px; margin-left: auto; }
+    h2.night { margin: 26px 0 10px; font-size: 15px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+    h2.night .tally { font-weight: 400; color: var(--mut); font-size: 13px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+    .card a.shot { display: block; background: #fdfdfb; border-bottom: 1px solid var(--line); }
+    .card img { display: block; width: 100%; aspect-ratio: 1160 / 600; object-fit: cover; }
+    .card .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .card blockquote { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+    .card blockquote::before { content: "\201C"; } .card blockquote::after { content: "\201D"; }
+    .tag { display: inline-block; font-size: 12px; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; }
+    .tag.full { color: var(--ok); } .tag.part { color: var(--amber); }
+    .meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--mut); }
+    details { font-size: 13px; color: var(--mut); } details summary { cursor: pointer; }
+    details p, details ul { margin: 6px 0 0; } details ul { padding-left: 18px; }
+    .no { font-weight: 700; color: var(--ink); font-size: 13px; text-decoration: none; }
+    .card:target { outline: 3px solid var(--navy); }
+    .talk .c { margin: 8px 0 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .talk .c b { font-weight: 600; } .talk .c time { color: var(--mut); font-size: 12px; margin-left: 6px; }
+    .talk form { display: grid; gap: 6px; margin-top: 10px; }
+    .talk input, .talk textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); width: 100%; }
+    .talk textarea { min-height: 64px; resize: vertical; }
+    .talk button { justify-self: start; font: inherit; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--navy); background: var(--navy); color: #fff; cursor: pointer; }
+    .talk .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+    .talk .msg { font-size: 12px; min-height: 1em; }
+    .open { margin-top: auto; font-size: 13px; }
+    .open a { color: var(--navy); }
+    .empty { color: var(--mut); padding: 40px 0; text-align: center; }
+    body[class*="theme-"] { background: var(--sb-bg, var(--bg)); color: var(--sb-text, var(--ink)); }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>Loom gallery</h1>
+    <p>Each picture is the real app's preview of a cut file Loom built from the sentence under it, and each one passed the toolpath check.
+      The asks are test prompts written fresh every night, not customers' words. Every build has a number; say what you think of one in its comments. <a href="./">Open Loom</a> · <a href="mobile.html">phone version</a></p>
+  </header>
+  <main>
+    <div class="bar">
+      <input id="q" type="search" placeholder="Search the asks…" aria-label="Search the asks">
+      <button class="chip" data-f="all" aria-pressed="true">Everything</button>
+      <button class="chip" data-f="full" aria-pressed="false">Built in full</button>
+      <button class="chip" data-f="part" aria-pressed="false">Built with something left out</button>
+      <span class="count" id="count"></span>
+    </div>
+    <div id="list"><p class="empty">Loading…</p></div>
+  </main>
+  <script type="module">
+    const list = document.getElementById('list'), q = document.getElementById('q'), count = document.getElementById('count');
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    let data = { cards: [], nights: {} }, filter = 'all', comments = [];
+    const openTalk = new Set();            // cards whose comments are unfolded (kept across redraws)
+    try { data = await (await fetch('gallery/index.json', { cache: 'no-cache' })).json(); } catch {}
+    try { comments = (await (await fetch('/api/intent/loom/gallery/comments')).json()).comments ?? []; } catch {}
+    const when = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const niceDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+
+    function draw() {
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const cards = data.cards.filter(c => (filter === 'all' || c.outcome === filter)
+        && words.every(w => (`#${c.no} ` + c.prompt + ' ' + c.summary).toLowerCase().includes(w)));
+      count.textContent = `${cards.length} of ${data.cards.length} builds`;
+      if (!cards.length) { list.innerHTML = `<p class="empty">${data.cards.length ? 'Nothing matches.' : 'No builds here yet.'}</p>`; return; }
+      const byDay = new Map();
+      for (const c of cards) (byDay.get(c.day) ?? byDay.set(c.day, []).get(c.day)).push(c);
+      list.innerHTML = [...byDay].map(([day, cs]) => {
+        const n = data.nights[day] ?? {};
+        const tally = n.asked ? `${n.asked} asks that night: ${n.full} built in full, ${n.part} built with something left out, ${n.asked - n.full - n.part} not built${n.version ? ` · Loom ${esc(n.version)}` : ''}` : '';
+        return `<h2 class="night"><span>${niceDay(day)}</span><span class="tally">${tally}</span></h2><div class="grid">${cs.map(card).join('')}</div>`;
+      }).join('');
+    }
+    function card(c) {
+      const open = `./?open=${encodeURIComponent(c.key)}`;
+      const left = c.declined?.length ? `<details><summary>Left out (${c.declined.length})</summary><ul>${c.declined.map(d => `<li>${esc(d)}</li>`).join('')}</ul></details>` : '';
+      const mine = comments.filter(m => m.key === c.key);
+      const talk = `<details class="talk" data-key="${esc(c.key)}"${openTalk.has(c.key) ? ' open' : ''}><summary>Comments (${mine.length})</summary>
+          ${mine.map(m => `<p class="c"><b>${esc(m.name)}</b><time>${esc(when(m.ts))}</time><br>${esc(m.text)}</p>`).join('')}
+          <form data-key="${esc(c.key)}">
+            <input name="name" maxlength="40" placeholder="Your name (optional)" autocomplete="nickname" aria-label="Your name (optional)">
+            <textarea name="text" maxlength="800" required placeholder="What do you think of this one? Would you cut it? What would you change?" aria-label="Your comment"></textarea>
+            <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+            <button type="submit">Post comment</button><span class="msg" role="status"></span>
+          </form></details>`;
+      return `<article class="card" id="b${c.no}">
+        <a class="shot" href="${open}" title="Open this build in Loom"><img loading="lazy" src="gallery/img/${encodeURIComponent(c.key)}.jpg" alt="Loom's 3D preview of the build"></a>
+        <div class="body">
+          <blockquote>${esc(c.prompt)}</blockquote>
+          <div class="meta"><a class="no" href="#b${c.no}" title="Link to this build">#${c.no}</a><span class="tag ${c.outcome}">${c.outcome === 'full' ? 'Built in full' : 'Built with something left out'}</span>${c.numbers ? `<span>${esc(c.numbers)}</span>` : ''}</div>
+          ${left}
+          <details><summary>What Loom said</summary><p>${esc(c.summary)}</p></details>
+          ${talk}
+          <div class="open"><a href="${open}">Open this build in Loom</a></div>
+        </div></article>`;
+    }
+    for (const b of document.querySelectorAll('.chip')) b.addEventListener('click', () => {
+      filter = b.dataset.f;
+      for (const o of document.querySelectorAll('.chip')) o.setAttribute('aria-pressed', String(o === b));
+      draw();
+    });
+    q.addEventListener('input', draw);
+    list.addEventListener('toggle', (e) => {
+      const d = e.target.closest?.('details.talk'); if (!d) return;
+      if (d.open) openTalk.add(d.dataset.key); else openTalk.delete(d.dataset.key);
+    }, true);
+    list.addEventListener('submit', async (e) => {
+      const f = e.target.closest('form[data-key]'); if (!f) return;
+      e.preventDefault();
+      const msg = f.querySelector('.msg'), btn = f.querySelector('button');
+      btn.disabled = true; msg.textContent = 'Posting…';
+      try {
+        const r = await fetch('/api/intent/loom/gallery/comment', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: f.dataset.key, name: f.elements.name.value, text: f.elements.text.value, website: f.elements.website.value }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { msg.textContent = j.error || 'That did not post — try again in a minute.'; btn.disabled = false; return; }
+        if (j.comment && !j.held) comments.push(j.comment);
+        openTalk.add(f.dataset.key);
+        draw();
+        if (j.held) alert('Thanks — your comment will show once it has been looked at.');
+      } catch { msg.textContent = 'That did not post — check your connection.'; btn.disabled = false; }
+    });
+    draw();
+    if (/^#b\d+$/.test(location.hash)) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  </script>
+</body>
+
+</html>

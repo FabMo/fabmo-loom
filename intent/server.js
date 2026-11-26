@@ -30,6 +30,7 @@ import { loadRegistry, saveRegistry, inviteStatus, consumeInvite, refundInvite, 
 import { LoomJobs, validateJobInput } from './loom-jobs.js';
 import { createPush, cleanSubscription } from './loom-push.js';
 import { OpenAllowance } from './open-allowance.js';
+import { GalleryComments } from './gallery-comments.js';
 
 const ENV_FILE = '/var/opt/apps/.intent.env';
 const FUNNEL_FILE = '/var/opt/apps/.intent-funnel.jsonl';
@@ -424,6 +425,22 @@ export function mountIntent(app) {
     const invite = token ? loadRegistry()[token]?.name : undefined;
     const queryId = appendFunnel({ source: 'browser', app: clientApp, invite, utterance, intent, usage, context, image });
     return res.json({ ok: true, queryId });
+  });
+
+  // Comments on gallery builds (the Loom app's gallery.html): anyone may
+  // read, anyone may write plain text under the limits in gallery-comments.js.
+  const galleryComments = new GalleryComments();
+  app.get('/api/intent/loom/gallery/comments', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, comments: galleryComments.list() });
+  });
+  app.post('/api/intent/loom/gallery/comment', (req, res) => {
+    const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress;
+    if (rateLimited(ip)) return res.status(429).json({ ok: false, error: 'Too many requests — wait a minute.' });
+    const { key, name, text, website } = req.body ?? {};
+    const out = galleryComments.add({ key, name, text, website, ip });
+    if (!out.ok) return res.status(out.status ?? 400).json({ ok: false, error: out.error });
+    return res.json({ ok: true, held: !!out.held, comment: out.comment ?? null });
   });
 
   console.log('[intent] /api/intent/step + /api/intent/loom (+ /job, DELETE /job/:id) + /api/intent/invite (GET status, POST mint) + /api/intent/log mounted' + (readKey() ? '' : ' (no server key — proxy answers 503; BYO-key still works)'));

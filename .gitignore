@@ -16,3 +16,5 @@ tools/synth-probe/photos.local/
 # worked-example index, generated from corpus.jsonl by exemplars-build.mjs (nightly)
 app/exemplars.json
 app/exemplars.json.gz
+# the gallery's generated data (tools/synth-probe/gallery.mjs, nightly); the page app/gallery.html is committed
+app/gallery/

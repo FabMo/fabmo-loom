@@ -435,6 +435,10 @@ console.log('--- picture of the cut (v0.110): likeness from a photo ---');
   const noPic = buildSystemPrompt(structuredClone(EMPTY_RECIPE), {}, { hasImage: false });
   if (/A LIKENESS FROM THE PICTURE/.test(withPic) && /PICTURE OF THE CUT/.test(withPic) && !/A LIKENESS FROM THE PICTURE/.test(noPic)) pass('photo-likeness rule only when a picture is attached; text-only likeness still declines');
   else fail('photo-likeness rule placement');
+  // the setting touch rides only with the USER's picture — a fetched reference photo's background stays out
+  const withRef = buildSystemPrompt(structuredClone(EMPTY_RECIPE), {}, { hasImage: false, reference: 'subject' });
+  if (/A TOUCH OF THE SETTING/.test(withPic) && /THE SPIRIT OF A PHOTO CUTOUT/.test(withPic) && !/A TOUCH OF THE SETTING|THE SPIRIT OF A PHOTO CUTOUT/.test(noPic) && /A LIKENESS FROM THE PICTURE/.test(withRef) && !/A TOUCH OF THE SETTING|THE SPIRIT OF A PHOTO CUTOUT/.test(withRef)) pass('setting-touch + play rules: with the user\'s own picture only, never a fetched reference');
+  else fail('setting-touch rule placement');
   if (Object.keys(ACTION_TOOL.input_schema.properties)[0] === 'observed') pass('"observed" is the FIRST schema field — notes before geometry'); else fail('observed not first');
   // the loop: with a picture, the second look's tool_result carries the picture of the cut as an image block
   const pngHdr = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from('IHDR'), Buffer.from([0, 0, 1, 44, 0, 0, 1, 144, 8, 2, 0, 0, 0])]);
@@ -970,13 +974,33 @@ console.log('--- bore_hole: hang hole + corner holes + honest refusals ---');
   if (!small.ok && small.errors[0]?.includes('not machinable without oversizing')) pass(`too-small hole refused: "${small.errors[0].slice(0, 60)}..."`);
   else fail(`too-small hole leaked: ${JSON.stringify(small.errors)}`);
 
-  // a hole much bigger than the bit would leave a standing core
+  // A hole much bigger than the bit used to be REFUSED (one bore orbit would
+  // leave a core standing). A hole can be any size (2026-11-26): it is now
+  // milled away in rings with the same bit. What the refusal protected is
+  // measured instead — no core: the simulated surface is at full depth at
+  // the centre and all the way out to the wall, and untouched just outside.
   const big = run({
-    ...structuredClone(EMPTY_RECIPE),
+    ...structuredClone(EMPTY_RECIPE), stock: { thickness: 0.375 },
     pipeline: [{ id: 'h', strategy: 'bore_hole', params: { diameter: 0.75, position: 'center', toolDiameter: 0.125 } }],
   });
-  if (!big.ok && big.errors[0]?.includes('standing')) pass(`too-big hole refused with advice: "${big.errors[0].slice(0, 60)}..."`);
-  else fail(`too-big hole leaked: ${JSON.stringify(big.errors)}`);
+  if (!big.ok) fail(`wide hole (6× the bit) did not verify: ${JSON.stringify(big.errors)}`);
+  else {
+    const sim = simulateJob(big.preview.built, big.preview.placement, big.preview.stock);
+    const cx = big.preview.stock.w / 2, cy = big.preview.stock.h / 2;
+    const inside = [0, 0.1, 0.2, 0.3, 0.36].flatMap(d => [0, 72, 144, 216, 288].map(a => surfaceAt(sim, cx + d * Math.cos(a * Math.PI / 180), cy + d * Math.sin(a * Math.PI / 180))));
+    const outside = [0, 90, 180, 270].map(a => surfaceAt(sim, cx + 0.40 * Math.cos(a * Math.PI / 180), cy + 0.40 * Math.sin(a * Math.PI / 180)));
+    const shallowest = Math.max(...inside);
+    if (shallowest <= -0.375 + 0.002 && outside.every(z => z === 0)) pass(`wide hole cleared with no core: shallowest of ${inside.length} samples inside ${shallowest.toFixed(3)}, 0.025" outside the wall untouched`);
+    else fail(`wide hole left stock standing or overcut: shallowest inside ${shallowest.toFixed(3)} (want -0.375), outside ${JSON.stringify(outside)}`);
+  }
+  // and the size asked for is the size cut — a 2" hole used to be clamped to 1" silently
+  const cup = run({
+    ...structuredClone(EMPTY_RECIPE), stock: { thickness: 0.5 },
+    pipeline: [{ id: 'h', strategy: 'bore_hole', params: { diameter: 2, position: 'center', toolDiameter: 0.25, depth: 0.25 } }],
+  });
+  const cupR = cup.preview?.built?.find(x => x.op.id === 'h')?.r.previewHoles?.[0]?.r;
+  if (cup.ok && Math.abs(cupR - 1) < 1e-9) pass('a 2" hole with a 1/4" bit is cut at 2" (not clamped to 1"), verified');
+  else fail(`2" hole: ok=${cup.ok} radius=${cupR} ${JSON.stringify(cup.errors)}`);
 }
 
 // ---------------- 13. chamfer: "chamfer the edges", converted ----------------
