@@ -181,6 +181,28 @@ yet in the catalog) → catalog integration here. The integration checklist:
 Declines logged by users are the backlog for this section — a decline
 converts to a feature by exactly this list.
 
+### QR codes (`qr_code`, app/qr.mjs)
+
+"Pocket our menu QR code into a plaque" was declined for months: the model
+cannot draw a code that scans. It still cannot, and is not asked to. The
+model gives the TEXT (the link); `encodeQr` — pure, dependency-free, byte
+mode, versions 1–10 — makes the module grid, and the `qr_code` entry
+pockets the dark modules with `generatePocket`. Three rules hold it up:
+
+1. The text is the USER'S. A code cannot be read out of a photo here and an
+   invented link sends customers nowhere: with no link given the rule has
+   the model bind `text` to a control with an obvious placeholder and say so.
+2. Every module must take the bit: a module is at least `QR_MODULE_BITS`
+   (1.25) bit diameters, so the bit sets the smallest code and a smaller ask
+   is refused with the size that works. An op that leaves any dark area
+   uncut is an error — a code with pieces missing is not a code.
+3. The four-module quiet margin is part of the footprint (`noteContent`), so
+   a cutout made after it wraps the margin.
+
+`test/qr-test.mjs` compares the encoder with recorded reference matrices,
+reads every code back with its own decoder, and samples the SIMULATED cut at
+every module centre. The verb lives on the `codes` shelf with its rule.
+
 ### The part verb (part-first authoring)
 
 `part` (in `app/catalog.mjs`) inverts the usual authoring: the model gives

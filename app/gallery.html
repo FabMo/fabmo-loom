@@ -80,7 +80,8 @@
     try { data = await (await fetch('gallery/index.json', { cache: 'no-cache' })).json(); } catch {}
     try { comments = (await (await fetch('/api/intent/loom/gallery/comments')).json()).comments ?? []; } catch {}
     const when = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const niceDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+    // a group is a night, or a labelled extra run of that day ("2026-11-27-furniture")
+    const niceDay = (d) => new Date(d.slice(0, 10) + 'T12:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) + (d.length > 10 ? ` — ${esc(d.slice(11))} run` : '');
 
     function draw() {
       const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -92,7 +93,7 @@
       for (const c of cards) (byDay.get(c.day) ?? byDay.set(c.day, []).get(c.day)).push(c);
       list.innerHTML = [...byDay].map(([day, cs]) => {
         const n = data.nights[day] ?? {};
-        const tally = n.asked ? `${n.asked} asks that night: ${n.full} built in full, ${n.part} built with something left out, ${n.asked - n.full - n.part} not built${n.version ? ` · Loom ${esc(n.version)}` : ''}` : '';
+        const tally = n.asked ? `${n.asked} asks${day.length > 10 ? '' : ' that night'}: ${n.full} built in full, ${n.part} built with something left out, ${n.asked - n.full - n.part} not built${n.version ? ` · Loom ${esc(n.version)}` : ''}` : '';
         return `<h2 class="night"><span>${niceDay(day)}</span><span class="tally">${tally}</span></h2><div class="grid">${cs.map(card).join('')}</div>`;
       }).join('');
     }

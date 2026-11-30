@@ -304,7 +304,7 @@ export const LATTICE_ENTRIES = {
 
       // ---- sheet layout: rows, wrapping under the shop's width ----
       const limits = [ctx.shop?.machineW, ctx.shop?.materialW].filter(v => v > 0);
-      const limitW = limits.length ? Math.min(...limits) - 2 * MARGIN - p.toolDiameter : Infinity;   // the board adds its margin and the kerf
+      const limitW = (limits.length ? Math.min(...limits) : 96) - 2 * MARGIN - p.toolDiameter;   // the board adds its margin and the kerf; no declared width = a sheet 8 ft long, never an endless row
       let cx = 0, floorY = 0, rowTop = 0, rowStart = true;
       const placed = [];
       for (const r of ribs) {

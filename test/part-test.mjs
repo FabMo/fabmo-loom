@@ -145,5 +145,22 @@ console.log('--- the intent layer knows a part frees a piece ---');
   ok('claims: a part op substantiates a named piece', cc.issues.length === 0, JSON.stringify(cc.issues));
 }
 
+console.log('--- a shape-id feature on a part pinned off the origin: placed from the part center, like every feature ---');
+{
+  // gallery #13 (2026-11-26): the pumpkin of a porch sign, meant for the lower
+  // half of a board pinned at posY, was pocketed across the word above it -
+  // shape-id features alone ignored the part's center
+  const shapes = [{ id: 'blob', path: 'M -1 0 A 1 0.6 0 1 0 1 0 A 1 0.6 0 1 0 -1 0 Z' }];
+  const r = weave(recipe({ outline: 'rectangle', width: 8, height: 12, posY: -4, features: [
+    { shape: 'blob', x: 0, y: -3, depth: 0.2 },
+    { shape: 'circle', x: 0, y: 3, diameter: 0.5, depth: 0.2 },
+  ] }, { shapes }));
+  const at = prober(r);
+  ok('the job verifies', r.ok && r.report.ok, summary(r));
+  ok(`the shape is cut 3" below the part center (${at(0, -3).toFixed(3)}" deep there, ${at(0.8, -3).toFixed(3)}" near its end)`, near(at(0, -3), 0.2) && near(at(0.8, -3), 0.2));
+  ok(`nothing is cut where the old rule put it, 3" below the ORIGIN = 1" above the center (${at(0, 1).toFixed(3)}")`, near(at(0, 1), 0));
+  ok(`the circle beside it is where it always was, 3" above the center (${at(0, 3).toFixed(3)}")`, near(at(0, 3), 0.2));
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\npart gauntlet clean');
 process.exit(failures ? 1 : 0);

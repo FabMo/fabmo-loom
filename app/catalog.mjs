@@ -35,6 +35,7 @@ import { passDepthFor, pieceMetrics, retentionNeed, tabSpecFor } from '../ir/mac
 import { FONTS, DEFAULT_FONT } from './fonts.mjs';
 import { weldContours, pathToRegions, offsetRegions, booleanRegions } from './shape.mjs';
 import { TEXTURES, TEXTURE_IDS, sampleTexture, distanceGridForRings, gridSampler, insideGridEvenOdd } from './texture-kernel.mjs';
+import { encodeQr, qrRuns } from './qr.mjs';
 import { LATTICE_ENTRIES } from './lattice.mjs';
 import { RIB_CHAIR_ENTRIES } from './ribchair.mjs';
 import { LINKER_LOG_ENTRIES } from './linkerlogs.mjs';
@@ -556,6 +557,11 @@ function placeTextBlock(ctx, { regions, bbox }, p) {
   };
 }
 
+// qr_code: the narrowest a module may be, in bit diameters. At 1.25 an
+// isolated module still leaves the pocket kernel a quarter-diameter square
+// to walk, so no dark module is ever skipped.
+const QR_MODULE_BITS = 1.25;
+
 // Placement params shared by the text entries.
 const TEXT_PLACE_PARAMS = {
   place: { type: 'string', default: 'center', doc: 'where the text sits RELATIVE to the content machined before it: "below" = a gap under it, "above" = a gap over it, "center" (default) = centered ON it (a monogram inside a pocket). For a stacked SIGN, set "below" on every element after the top one — no coordinates needed.' },
@@ -977,6 +983,74 @@ export const CATALOG = {
       }
       ops[0] = { ...ops[0], warnings: shapeWarnings };
       return { ops, bbox: bb };
+    },
+  },
+
+  qr_code: {
+    doc: 'Pocket a real, scannable QR CODE into the surface — a menu link on a table plaque, a wifi login on a shelf sign, a web address on a product tag. You give the TEXT the code should carry (the link itself, e.g. "https://example.com/menu") and the app generates the module grid, deterministically, and pockets every dark module with a small endmill; you never draw the squares. THE TEXT MUST COME FROM THE USER: a code cannot be read out of a photo here and a link you invent sends their customers nowhere — if they have not given the link, bind `text` to a text control with a clearly-a-placeholder default ("https://example.com/your-menu") and say in the summary that they must type their own link before cutting. A quiet margin of four modules is kept clear around the code and counts as its footprint, so a cutout made after it wraps the margin too. Shorter text = fewer, bigger modules = an easier cut and an easier scan: a 25-character link is a 25-module code. Physical caveats to pass on: bare wood has little contrast, so the pockets should be filled dark (paint, stain or wax, then sand the face back) or cut through a painted face, and the finished code should be tested with a phone before anyone relies on it.',
+    params: {
+      text: { type: 'string', default: '', bindable: true, doc: 'what the code carries — the link or text, exactly as it should scan. Bind it to a text control so the user can type their own. BLANK text skips the operation with a warning' },
+      size: { type: 'number', default: 0, min: 0, max: 24, bindable: true, doc: 'side of the code in inches (the module grid, not counting its quiet margin); 0 = the smallest this bit cuts cleanly. Too small for the bit is refused with the size that works' },
+      depth: { type: 'number', default: 0.04, min: 0.01, max: 0.25, doc: 'pocket depth, inches — shallow is right (it is filled with paint, not read by depth)' },
+      toolDiameter: { type: 'number', default: 0.0625, doc: 'endmill diameter, inches. Each module must be at least 1.25 bit diameters wide, so the bit sets the smallest code: 1/16" cuts a 25-module code at about 2", 1/8" at about 4"; 1/32" halves it' },
+      level: { type: 'string', default: 'M', doc: 'error correction: "L", "M" (default), "Q" or "H". Higher survives more damage to the cut but needs more modules for the same text' },
+      feedRate: { type: 'number', default: 40, doc: 'inches per minute' },
+      ...TEXT_PLACE_PARAMS,
+    },
+    run(p, ctx) {
+      const blank = blankTextSkip(p);
+      if (blank) return blank;
+      const text = String(p.text).trim();
+      const qr = encodeQr(text, { level: p.level });
+      if (qr.error) return { error: `qr_code: ${qr.error}` };
+      const D = p.toolDiameter, n = qr.size;
+      if (!(D > 0)) return { error: 'qr_code: toolDiameter must be more than 0' };
+      // every module — even one standing alone — must take the bit with
+      // room to move, or modules go missing and the code does not scan
+      const minModule = D * QR_MODULE_BITS, minSize = n * minModule;
+      const size = p.size > 0 ? p.size : Math.ceil(minSize * 8 - 1e-9) / 8;
+      if (size < minSize - 1e-9) {
+        const finer = [0.0625, 0.03125].find(d => d < D - 1e-9 && n * d * QR_MODULE_BITS <= size + 1e-9);
+        return { error: `qr_code: "${text.length > 40 ? text.slice(0, 37) + '…' : text}" is a ${n} × ${n} module code; with a ${formatDiameter(D)} bit it must be at least ${minSize.toFixed(2)}" square (each module 1.25 bit diameters) and ${size}" was asked — make it bigger${finer ? `, use a ${formatDiameter(finer)} bit` : ''}, or shorten the text` };
+      }
+      const m = size / n, quiet = 4 * m;
+      const rect = (r) => ({ outer: [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }], holes: [] });
+      const rects = qrRuns(qr, m).map(rect);
+      const merged = booleanRegions('union', [rects, [rects[0]]]);
+      if (merged.error) return { error: `qr_code: ${merged.error}` };
+      const half = size / 2 + quiet;
+      const placed = placeTextBlock(ctx, { regions: merged.regions, bbox: { minX: -half, minY: -half, maxX: half, maxY: half } }, p);
+      const regions = placed.regions, bbox = placed.bbox;
+      // the code's footprint is the grid PLUS its quiet margin
+      noteContent(ctx, [[{ x: bbox.minX, y: bbox.minY }, { x: bbox.maxX, y: bbox.minY }, { x: bbox.maxX, y: bbox.maxY }, { x: bbox.minX, y: bbox.maxY }]]);
+      const params = { stepoverPct: 40, totalDepth: p.depth, depthPerPass: passFor(ctx, D, 0.125), safeZ: ctx.safeZ, feedRate: p.feedRate, plungeRate: 20 };
+      const moves = [], rings = [];
+      let uncut = 0;
+      for (const region of regions) {
+        const g = generatePocket(region, { diameter: D }, params);
+        if (!g.moves.length) { uncut++; continue; }
+        if (moves.length) moves.push({ type: 'rapid', z: ctx.safeZ });
+        moves.push(...g.moves);
+        if (g.target) rings.push(...g.target.rings);
+      }
+      // a code with pieces missing is not a code
+      if (uncut) return { error: `qr_code: the ${formatDiameter(D)} bit could not enter ${uncut} of the code's ${regions.length} dark areas at ${m.toFixed(3)}" per module — make the code bigger or use a smaller bit` };
+      return {
+        ops: [{
+          subName: 'modules',
+          tool: { name: `${formatDiameter(D)} endmill`, diameter: D },
+          cutter: { type: 'flat', diameter: D },
+          feedRate: p.feedRate, plungeRate: 20,
+          moves,
+          target: { type: 'region', rings, depth: p.depth },
+          previewRegions: regions,
+          why: [paramToolWhy(D)],
+          qr: { text, version: qr.version, level: qr.level, modules: n, dark: qr.dark, module: +m.toFixed(4), size: +size.toFixed(3) },
+          // the runtime surfaces per-op warnings only
+          warnings: [`QR code for "${text.length > 60 ? text.slice(0, 57) + '…' : text}": ${n} × ${n} modules, ${size.toFixed(2)}" square, ${m.toFixed(3)}" per module — fill the pockets dark (paint, stain or wax, then sand the face back) and TEST IT WITH A PHONE before relying on it; bare wood rarely has the contrast to scan`],
+        }],
+        bbox,
+      };
     },
   },
 
@@ -1516,7 +1590,7 @@ export const CATALOG = {
       height: { type: 'number', default: 4, template: true, doc: 'rectangle outline: height, inches', bindable: true },
       cornerRadius: { type: 'number', default: 0.125, doc: 'rectangle outline: corner radius, inches' },
       diameter: { type: 'number', default: 4, template: true, doc: 'circle outline: diameter, inches', bindable: true },
-      features: { type: 'object', default: [], doc: 'the features, any order: [{shape, depth, …}]. shape "circle" {x, y, diameter}; "rectangle" {x, y, width, height, cornerRadius?, angle?}; "slot" {x, y, width, height, angle?} (a round-ended slot, width the long way); or a closed shape id {shape:"<id>"} in authored coordinates (x/y then SHIFT it). depth: "through" or inches below the top face. angle: degrees counter-clockwise about the feature center. Repeat one feature at several places with at: "x y; x y; …" instead of x/y. Every number may be a number, or arithmetic over control and derived ids ("len/2 - 1").' },
+      features: { type: 'object', default: [], doc: 'the features, any order: [{shape, depth, …}]. shape "circle" {x, y, diameter}; "rectangle" {x, y, width, height, cornerRadius?, angle?}; "slot" {x, y, width, height, angle?} (a round-ended slot, width the long way); or a closed shape id {shape:"<id>"}: draw the shape ABOUT THE ORIGIN and x/y place that origin, measured from the part\'s center exactly like every other feature. depth: "through" or inches below the top face. angle: degrees counter-clockwise about the feature center. Repeat one feature at several places with at: "x y; x y; …" instead of x/y. Every number may be a number, or arithmetic over control and derived ids ("len/2 - 1").' },
       toolDiameter: { type: 'number', default: 0.25, doc: 'the main endmill, inches — used for the cutout and every feature it fits; smaller features get a smaller bit from the drawer automatically' },
       feedRate: { type: 'number', default: 80, doc: 'inches per minute' },
       posX: { type: 'number', default: 0, template: true, doc: 'built-in outlines only: ABSOLUTE X of the part\'s center, inches; 0/absent = centered on the content machined so far (or the origin)' },
@@ -1619,8 +1693,13 @@ export const CATALOG = {
           } else {
             const cs = namedShapeRegionsAll(ctx, kind, 'a part feature');
             if (cs.error) return { error: `part: feature ${fi + 1}: ${cs.error} (shape is "circle", "rectangle", "slot" or a closed shape id)` };
-            // a shape id keeps its authored coordinates; x/y shift it
-            const mv = (ring) => turn(ring.map(q => ({ x: q.x + sp.x, y: q.y + sp.y })));
+            // a shape id is placed like every other feature: its authored
+            // origin lands at the part's CENTER plus x/y. (It used to ignore
+            // the center - "authored coordinates" - which only showed on a
+            // part pinned off the origin: a pumpkin meant for the lower half
+            // of a porch sign was pocketed across the word above it, gallery
+            // #13, 2026-11-26. Both such builds on file assumed this rule.)
+            const mv = (ring) => turn(ring.map(q => ({ x: q.x + cx, y: q.y + cy })));
             feats.push({ regions: cs.regions.map(r => ({ outer: mv(r.outer), holes: r.holes.map(mv) })), depth, through, label: `shape "${kind}"` });
           }
         }

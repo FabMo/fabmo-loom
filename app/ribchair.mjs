@@ -25,6 +25,7 @@ import { simplifyRing, bboxOf } from './lattice.mjs';
 const EPS = 1e-6;
 const CHORD_TOL = 0.004;      // arc sampling: max chord sag, inches
 const SIMPLIFY_TOL = 0.002;
+const SHEET_W = 96, SHEET_H = 48;   // the sheet assumed when the shop declares none
 const GAP = 0.5;              // between pieces on the sheet
 const MARGIN = 0.375;
 
@@ -228,34 +229,43 @@ export const RIB_CHAIR_ENTRIES = {
       // sheet this file cuts (the furniture guest's contract) ----
       const lim = (a, b) => [a, b].filter(v => v > 0);
       const limsW = lim(ctx.shop?.machineW, ctx.shop?.materialW), limsH = lim(ctx.shop?.machineH, ctx.shop?.materialH);
-      const binW = (limsW.length ? Math.min(...limsW) : Infinity) - 2 * MARGIN - p.toolDiameter;
-      const binH = (limsH.length ? Math.min(...limsH) : Infinity) - 2 * MARGIN - p.toolDiameter;
+      // nothing declared = a 4×8 sheet, as the doc promises (it used to be an
+      // endless one: every piece in a single row yards long — gallery #171)
+      const binW = (limsW.length ? Math.min(...limsW) : SHEET_W) - 2 * MARGIN - p.toolDiameter;
+      const binH = (limsH.length ? Math.min(...limsH) : SHEET_H) - 2 * MARGIN - p.toolDiameter;
       const rot90 = (ring) => ring.map(q => ({ x: -q.y, y: q.x }));
       const placed = [];
-      let bin = 0, cx = 0, floorY = 0, rowH = 0, rowStart = true;
+      // first-fit over every row already open on every sheet (a slat drops
+      // into the strip left beside or above the ribs of an earlier sheet
+      // instead of opening a sheet of its own); else a new row on the first
+      // sheet with the height for it; else a new sheet
+      const bins = [];                 // each: { rows: [{ floorY, h, cx }] }
       for (const pc of pieces) {
         const asIs = { rot: 0, ring: pc.outline }, turned = { rot: 90, ring: rot90(pc.outline) };
         for (const o of [asIs, turned]) { const bb = bboxOf(o.ring); o.bb = bb; o.w = bb.maxX - bb.minX; o.h = bb.maxY - bb.minY; }
         const fitsBin = (o) => o.w <= binW + 1e-9 && o.h <= binH + 1e-9;
-        if (!fitsBin(asIs) && !fitsBin(turned)) return { error: `rib_chair: ${pc.kind} ${pc.id} (${asIs.w.toFixed(1)}" × ${asIs.h.toFixed(1)}") does not fit the ${(binW + 2 * MARGIN + p.toolDiameter).toFixed(0)}" × ${(binH + 2 * MARGIN + p.toolDiameter).toFixed(0)}" sheet in any orientation — a smaller chair, or a bigger sheet in the shop settings` };
-        // in the open row: an orientation that fits the remaining width and the row's height, as-is first
-        let pick = null;
-        if (!rowStart) pick = [asIs, turned].find(o => fitsBin(o) && cx + GAP + o.w <= binW + 1e-9 && o.h <= rowH + 1e-9)
-          ?? [asIs, turned].find(o => fitsBin(o) && cx + GAP + o.w <= binW + 1e-9 && floorY + o.h <= binH + 1e-9 && o.h > rowH);   // taller than the row: grow it
-        if (!pick) {
-          // a new row: the lower orientation that fits the width; a new sheet when the row would overrun the height
-          pick = [asIs, turned].filter(fitsBin).sort((a, b) => a.h - b.h)[0];
-          const nextFloor = rowStart ? floorY : floorY + rowH + GAP;
-          if (nextFloor + pick.h > binH + 1e-9) { bin++; floorY = 0; } else floorY = nextFloor;
-          cx = 0; rowH = 0; rowStart = true;
+        if (!fitsBin(asIs) && !fitsBin(turned)) return { error: `rib_chair: ${pc.kind} ${pc.id} (${asIs.w.toFixed(1)}" × ${asIs.h.toFixed(1)}") does not fit the ${(binW + 2 * MARGIN + p.toolDiameter).toFixed(0)}" × ${(binH + 2 * MARGIN + p.toolDiameter).toFixed(0)}" sheet in any orientation — a smaller chair, or a bigger sheet` };
+        let pick = null, at = null;
+        find: for (let b = 0; b < bins.length; b++) for (const row of bins[b].rows) {
+          const o = [asIs, turned].filter(o => fitsBin(o) && row.cx + GAP + o.w <= binW + 1e-9 && o.h <= row.h + 1e-9).sort((a, c) => a.w - c.w)[0];
+          if (o) { pick = o; at = { b, row }; break find; }
         }
-        const sx = (rowStart ? 0 : cx + GAP) - pick.bb.minX, sy = floorY - pick.bb.minY;
+        if (!pick) {
+          const lows = [asIs, turned].filter(fitsBin).sort((a, c) => a.h - c.h);
+          for (let b = 0; b < bins.length && !pick; b++) {
+            const last = bins[b].rows[bins[b].rows.length - 1], floorY = last.floorY + last.h + GAP;
+            const o = lows.find(o => floorY + o.h <= binH + 1e-9);
+            if (o) { pick = o; const row = { floorY, h: o.h, cx: null }; bins[b].rows.push(row); at = { b, row }; }
+          }
+          if (!pick) { pick = lows[0]; const row = { floorY: 0, h: pick.h, cx: null }; bins.push({ rows: [row] }); at = { b: bins.length - 1, row }; }
+        }
+        const x0 = at.row.cx === null ? 0 : at.row.cx + GAP;
+        const sx = x0 - pick.bb.minX, sy = at.row.floorY - pick.bb.minY;
         const ring2 = pick.ring.map(q => ({ x: q.x + sx, y: q.y + sy }));
-        cx = (rowStart ? 0 : cx + GAP) + pick.w;
-        rowH = Math.max(rowH, pick.h);
-        rowStart = false;
-        placed.push({ ...pc, ring: ring2, sx, sy, rot: pick.rot, bin });
+        at.row.cx = x0 + pick.w;
+        placed.push({ ...pc, ring: ring2, sx, sy, rot: pick.rot, bin: at.b });
       }
+      const bin = bins.length - 1;
       const nBins = bin + 1;
       const setup = Math.min(nBins, Math.max(1, Math.round(+p.setup || 1)));
       const groups = Array.from({ length: nBins }, (_, b) => placed.filter(pc => pc.bin === b).map(pc => pc.id));

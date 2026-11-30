@@ -4717,7 +4717,8 @@ console.log('--- piece scopes: several separate pieces in one job (multi-part-se
     const rc = quiet(() => runRecipe(chair(CLUB), controlDefaults(chair(CLUB)), FONT_SHELF, TERRAIN_FIXTURE, shop));
     const ca = rc.preview?.assemblies?.find(a => a.kind === 'rib_chair');
     const su = rc.preview?.setups?.[0];
-    if (rc.ok && rc.pieces === 27 && ca?.ribs === 5 && ca?.slats === 22 && ca.panels.length === 27 && su?.count === 3 && su.current === 1 && !rc.report.errors.length) {
+    // 2 sheets since the packer back-fills earlier sheets (was 3 when every sheet was filled in one pass, 2026-11-27)
+    if (rc.ok && rc.pieces === 27 && ca?.ribs === 5 && ca?.slats === 22 && ca.panels.length === 27 && su?.count === 2 && su.current === 1 && !rc.report.errors.length) {
       pass(`rib_chair club chair: 5 ribs + 22 slats = 27 pieces over ${su.count} sheets (sheet 1 cuts ${su.groups[0].length}), VERIFIED, assembled box ${ca.box.map(v => +v.toFixed(1)).join('×')}`);
       // the pose contract: every slat's outer edge lies ON the side silhouette and its inner edge inside it
       const toWorld = (pn, q) => [0, 1, 2].map(k => pn.world.origin[k] + q.x * pn.world.u[k] + q.y * pn.world.v[k]);
@@ -4738,7 +4739,7 @@ console.log('--- piece scopes: several separate pieces in one job (multi-part-se
       }
       if (onEdge === 22 && inside === 22 && !bad.length) pass('rib_chair poses: all 22 slats span the full width, sit with their outer edge on the silhouette and the rest inside the rib (turned-on-the-sheet pieces included)');
       else fail(`rib_chair poses: onEdge=${onEdge} inside=${inside} ${bad.slice(0, 3).join(' | ')}`);
-      const w1 = rc.warnings.find(w => /need 3 sheets/.test(w));
+      const w1 = rc.warnings.find(w => /need 2 sheets/.test(w));
       if (w1 && /sheet 1: .* pieces/.test(w1) && /bind setup to a control/.test(w1)) pass('rib_chair: the sheet-count warning names each sheet\'s pieces and the setup control');
       else fail(`rib_chair sheet warning: ${rc.warnings.filter(w => /sheet/.test(w)).join(' | ').slice(0, 200)}`);
     } else fail(`rib_chair club: ok=${rc.ok} pieces=${rc.pieces} ribs=${ca?.ribs} slats=${ca?.slats} panels=${ca?.panels?.length} setups=${JSON.stringify(su)} ${rc.errors?.join(' | ')} ${rc.report?.errors?.join(' | ')}`);

@@ -14,8 +14,9 @@
 // see .gitignore) and picture rows carry someone else's photo.
 //
 // Usage: node gallery.mjs [YYYY-MM-DD ...]     (default: today, UTC)
+//        node gallery.mjs 2026-11-27-furniture a labelled extra run (runs/<that>-results.jsonl)
 //        node gallery.mjs --days 14            the last 14 nights
-//        node gallery.mjs --redo               re-shoot cards that exist
+//        node gallery.mjs --redo               re-shoot cards that exist (ONLY=<regex> limits it to matching ids)
 //        node gallery.mjs --number             only number the cards and rewrite the index
 //        GALLERY_URL=http://127.0.0.1:4000/c/brian.o/fabmo-loom/app/
 //
@@ -34,9 +35,11 @@ const KEEP = 400;                         // newest cards kept on the page
 
 const args = process.argv.slice(2);
 const redo = args.includes('--redo');
+const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;   // with --redo: re-shoot only the ids matching this
 const daysAt = args.indexOf('--days');
 const today = new Date().toISOString().slice(0, 10);
-let days = args.filter(a => /^\d{4}-\d\d-\d\d$/.test(a));
+// a day, or a LABELLED extra run of that day: 2026-11-27-furniture reads runs/2026-11-27-furniture-results.jsonl
+let days = args.filter(a => /^\d{4}-\d\d-\d\d(-[a-z0-9]+)?$/.test(a));
 if (daysAt >= 0) {
   const n = Number(args[daysAt + 1]) || 7;
   days = Array.from({ length: n }, (_, i) => new Date(Date.now() - i * 86400e3).toISOString().slice(0, 10)).reverse();
@@ -90,13 +93,14 @@ for (const day of days) {
     else continue;
     if (row.photo || /^q_/.test(row.id) || row.awaitingDraw || !row.hasSbp || !row.prompt) continue;
     const key = `${day}-${slug(row.id)}`;
-    if (have.has(key) && !redo) { tally.shown++; continue; }
+    if (have.has(key) && !(redo && (!ONLY || ONLY.test(row.id)))) { tally.shown++; continue; }
+    if (ONLY && !ONLY.test(row.id)) continue;   // a targeted re-shoot does not retry everything else that never made the shelf
     let recipe;
     try { recipe = finalRecipe(day, row); } catch { continue; }
     if (!recipe.pipeline?.length) continue;      // the page's own verifier decides the rest
     todo.push({ key, day, row, recipe, tally });
   }
-  index.nights[day] = { ...(index.nights[day] ?? {}), asked: tally.asked, full: tally.full, part: tally.part, version: index.nights[day]?.version ?? (day === today ? version : undefined), _t: tally };   // a backfilled night was built by an earlier version nobody recorded
+  index.nights[day] = { ...(index.nights[day] ?? {}), asked: tally.asked, full: tally.full, part: tally.part, version: index.nights[day]?.version ?? (day.startsWith(today) ? version : undefined), _t: tally };   // a backfilled night was built by an earlier version nobody recorded
 }
 
 if (todo.length) {
