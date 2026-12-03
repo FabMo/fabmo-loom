@@ -899,7 +899,7 @@ async function runTurn(firstLabel, work) {
     stopWeave();
     result = r; lastSim = sim;
     $('about').textContent = d.summary ?? '';
-    $('aboutWrap').open = true;
+    syncAbout();
     render();
     setBadge('wait', r.ok ? 'FIRST DRAFT · verified · checking…' : 'FIRST DRAFT · checking…');
     $('dlSbp').disabled = true; $('dlDxf').disabled = true;   // nothing leaves the page until the final state
@@ -930,6 +930,19 @@ async function runTurn(firstLabel, work) {
     updateBuildLabel();
   }
 }
+// "what was built" — the model's note about the design — stays shut unless
+// this browser opened it (loom:hood, the same switch as the full app's
+// "Under the hood"; a user asked for less text under the design, 2026-12).
+// Shut, its one line still says when something was left out.
+function syncAbout() {
+  const left = $('declined').textContent.trim();
+  $('aboutSummary').textContent = left ? 'what was built · something was left out' : 'what was built';
+  $('aboutSummary').classList.toggle('flag', !!left);
+  $('aboutWrap').style.display = ($('about').textContent.trim() || left) ? '' : 'none';
+}
+$('aboutWrap').open = localStorage.getItem('loom:hood') === '1';
+$('aboutWrap').addEventListener('toggle', () => localStorage.setItem('loom:hood', $('aboutWrap').open ? '1' : '0'));
+
 async function finishTurn(out, meta) {
   recipe = out.recipe;
   if (out.summary?.trim()) recipe.about = out.summary.trim();
@@ -941,7 +954,7 @@ async function finishTurn(out, meta) {
   // so instead of leaving a dead size slider and a job that omits the drawing
   const waiting = (recipe.shapes ?? []).filter(sh => sh.draw?.of && !(recipe.assets ?? []).some(a => a.id === sh.draw.of || a.name === sh.draw.of)).map(sh => sh.draw.of);
   if (waiting.length) $('declined').innerHTML += `${$('declined').innerHTML ? '<br>' : ''}✏ waiting on a drawing of ${waiting.map(n => `“${escapeHtml(n)}”`).join(', ')} — the phone page cannot sketch yet; the cut below leaves it out. Open this design in the full Loom app on a computer to draw it.`;
-  $('aboutWrap').open = true;
+  syncAbout();
   $('prompt').value = '';
   renderSliders();
   await runAndRender();
@@ -1041,6 +1054,7 @@ async function loadGuests() {
   initWeaveWorker(guestUrls);
   if (restored && hasDesign()) {
     $('about').textContent = recipe.about ?? '';
+    syncAbout();
     renderSliders();
     await runAndRender();
   }

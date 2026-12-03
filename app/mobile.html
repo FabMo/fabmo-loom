@@ -31,10 +31,10 @@
     header h1 { font-size: 18px; margin: 0; font-weight: 650; color: var(--navy); }
     header .sub { font-size: 12px; color: var(--muted); }
     header a { margin-left: auto; font-size: 12px; color: var(--muted); text-decoration: none; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
     .row { display: flex; gap: 10px; }
     button { font: inherit; border: 1px solid var(--line); background: var(--soft); color: var(--ink);
-      border-radius: 12px; padding: 14px 16px; min-height: 48px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      border-radius: 12px; padding: 10px 14px; min-height: 44px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
     button:disabled { opacity: .5; cursor: default; }
     button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; width: 100%; font-size: 17px; }
     button.ghost { background: transparent; }
@@ -74,13 +74,13 @@
     #errors:empty { display: none; }
     #note { font-size: 13px; color: var(--navy); background: #eef4d9; border-left: 3px solid var(--lime); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
     #note:empty { display: none; }
-    .slider { margin: 12px 0 2px; }
-    .slider .top { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 2px; }
+    .slider { margin: 6px 0 0; }
+    .slider .top { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 0; }
     .slider .top b { font-variant-numeric: tabular-nums; }
-    input[type=range] { width: 100%; accent-color: var(--navy); height: 32px; margin: 0; }
+    input[type=range] { width: 100%; accent-color: var(--navy); height: 28px; margin: 0; }
     #assemble { accent-color: var(--ok); }
     #assembleWrap { display: none; }
-    .group { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 16px 2px 0; }
+    .group { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 2px 0; }
     .slider.count input[type=range] { accent-color: var(--ok); }
     .muted { color: var(--muted); font-size: 13px; }
     .seg { display: flex; gap: 6px; margin-top: 4px; }
@@ -89,8 +89,9 @@
     .slider.choice .seg button { font-size: 13px; padding: 6px 4px; line-height: 1.2; white-space: normal; min-width: 0; }
     .slider.choice .muted { margin-top: 4px; }
     #assembleWrap .top span { color: var(--muted); font-size: 13px; }
-    details.about { margin-top: 10px; font-size: 14px; }
-    details.about summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    details.about { margin-top: 6px; font-size: 14px; }
+    details.about summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+    details.about summary.flag { color: #8a5a00; font-weight: 600; }
     details.about p { margin: 6px 0 0; white-space: pre-wrap; }
     .declined { font-size: 13px; color: var(--muted); margin-top: 6px; }
     .actions { display: flex; gap: 10px; margin-top: 12px; }
@@ -176,7 +177,7 @@
       <div class="top"><span>flat on the board ↔ assembled</span></div>
       <input id="assemble" type="range" min="0" max="1" step="0.01" value="0">
     </div>
-    <details class="about" id="aboutWrap"><summary>what was built</summary><p id="about"></p><div id="declined" class="declined"></div></details>
+    <details class="about" id="aboutWrap"><summary id="aboutSummary">what was built</summary><p id="about"></p><div id="declined" class="declined"></div></details>
     <div class="actions">
       <button id="dlSbp" type="button" disabled>Download .sbp</button>
       <button id="dlDxf" class="ghost" type="button" disabled title="The nested vectors as a DXF for VCarve or another CAM program">Vectors .dxf</button>
@@ -185,7 +186,7 @@
     <div class="hint">Loom verifies the motion; it cannot check your fixturing, the bit loaded, Z zero or the material. First run cuts air.</div>
   </section>
 
-  <footer>Loom mobile · <span id="app-version">v0.119</span> · <a href="gallery.html">gallery</a> · <a href="./">open the full Loom app</a></footer>
+  <footer>Loom mobile · <span id="app-version">v0.120</span> · <a href="gallery.html">gallery</a> · <a href="./">open the full Loom app</a></footer>
   <script type="module" src="mobile.js"></script>
 </body>
 </html>

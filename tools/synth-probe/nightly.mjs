@@ -24,9 +24,10 @@
 // Its rows join triage and the corpus like any other; the run-log line
 // carries its own tallies (outcomes, fidelity, size honored, Assumed line).
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { isInfraRow, INFRA_OUTCOME } from './model-call.mjs';
+import { pickSeeds, markUsed } from './seed-harvest.mjs';
 
 const HERE = new URL('./', import.meta.url).pathname;
 const RUNS = `${HERE}runs/`;
@@ -35,6 +36,9 @@ const retriage = retriageAt > 0 ? process.argv[retriageAt + 1] : null;
 if (retriageAt > 0 && !/^\d{4}-\d\d-\d\d$/.test(retriage ?? '')) { console.error('usage: node nightly.mjs --retriage YYYY-MM-DD'); process.exit(1); }
 const DAY = retriage ?? new Date().toISOString().slice(0, 10);
 const dry = process.argv.includes('--dry');
+// --preview: generate tonight's batch only (seeds included), print it, touch nothing else:
+// no corpus check, no funnel pull, no probes, no ledger line, seeds not marked used
+const preview = process.argv.includes('--preview');
 const noPhotos = process.argv.includes('--no-photos');
 const photosOnly = process.argv.includes('--photos-only');
 mkdirSync(RUNS, { recursive: true });
@@ -112,7 +116,7 @@ const parseJson = (text) => {
 // 30-minute window (900+ rows at ~2 s each) and seven nights were skipped
 // as "regressions" with an empty attention note. test-corpus.mjs now shards
 // across workers; a timeout still gets its own note and the night goes on.
-if (!retriage && !photosOnly) {
+if (!retriage && !photosOnly && !preview) {
   log('corpus regression check…');
   // 180 min: the replay is ~2 s of verifier per row on this 2-core box and the
   // corpus grows ~30 rows a night — it crossed the old 55-min window on
@@ -130,7 +134,7 @@ if (!retriage && !photosOnly) {
 }
 
 // ---- 2. real stream ---------------------------------------------------
-if (!retriage && !photosOnly) {
+if (!retriage && !photosOnly && !preview) {
   log('funnel pull…');
   const funnel = runNode('funnel-pull.mjs');
   log(funnel.out.trim().split('\n').filter(l => l.startsWith('[funnel]')).join(' | '));
@@ -148,6 +152,11 @@ const WHEEL = ['signage & wayfinding', 'gifts & keepsakes', 'kitchen & serving',
   'games & puzzles', 'musical instruments', 'electronics & enclosures', 'outdoor & garden', 'holiday & seasonal',
   'small-business fixtures', 'school & education', 'cosplay & props', 'maps & terrain', 'decorative patterns & texture',
   'kids & toys', 'pets', 'sports & recreation'];
+// of the 25: prompts grown from human seeds (seed-harvest.mjs). SEEDED=25 in the
+// environment makes a whole batch from seeds (a labelled extra run, see PROBE.md 3a)
+const SEEDED = Math.min(25, Number(process.env.SEEDED) || 10);
+const NON_ENGLISH = 8;     // of the 25: prompts not in English — 32%, Brian's floor is 30% (2026-12-03)
+const RECENT_NIGHTS = 21;  // how far back tonight must not repeat an object
 const resultsFile = `${RUNS}${DAY}-results.jsonl`;
 // ---- 3b. the picture lane: tonight's photos (free; network) --------------
 const photoPromptsFile = `${RUNS}${DAY}-photo-prompts.json`;
@@ -171,11 +180,37 @@ if (retriage) {
 } else {
   const doy = Math.floor((Date.now() - Date.parse(new Date().getFullYear() + '-01-01')) / 86400e3);
   const cats = Array.from({ length: 5 }, (_, i) => WHEEL[(doy * 5 + i) % WHEEL.length]);
-  log(`generating 25 prompts in: ${cats.join(' · ')}`);
+
+  // ---- 3a. human seeds (seed-harvest.mjs): the generator asked alone keeps
+  // returning to the same objects, so part of the batch grows from things
+  // people around the world posted about making. Optional by construction —
+  // no seeds (network down, SEEDS=off) and the night is the plain wheel.
+  let seeds = [];
+  if (process.env.SEEDS !== 'off') {
+    try {
+      const h = runNode('seed-harvest.mjs', { timeout: 6 * 60_000 });
+      log(h.out.trim().split('\n').filter(l => l.startsWith('[seeds]')).pop()?.slice(0, 200) ?? 'seed harvest: no output');
+      seeds = pickSeeds(SEEDED);
+    } catch (e) { log(`seeds skipped: ${String(e?.message ?? e).slice(0, 120)}`); }
+  }
+  const nSeeded = seeds.length >= 5 ? Math.min(seeds.length, SEEDED) : 0;
+  const perCat = Math.round((25 - nSeeded) / 5);
+  // what was asked on recent nights, so tonight is not the same objects again
+  const recent = readdirSync(RUNS).filter(f => /^\d{4}-\d\d-\d\d(-[a-z0-9]+)?-prompts\.json$/.test(f) && !/-(photo|preview)-prompts/.test(f) && f !== `${DAY}-prompts.json` && f.slice(0, 10) <= DAY).sort().slice(-RECENT_NIGHTS)
+    .flatMap(f => { try { return JSON.parse(readFileSync(RUNS + f, 'utf8')).map(p => p.id); } catch { return []; } });
+  const seedBlock = nSeeded ? `
+
+SEEDS — ${nSeeded} things people around the world recently posted about making, or traditional objects from their cultures (distilled notes, not quotes). Write ONE prompt from EACH seed, as the person in brackets who wants it made on a CNC router: their units (millimetres outside North America), their own name for the thing, their reason for wanting it. Do not tidy the idea into something Loom is known to do — an odd, carved, huge or culturally specific ask stays what it is, and its honest prior may well be "decline". Put the seed's id in a "seed" field on each of these ${nSeeded} and on no other prompt. The seeds change only these ${nSeeded}: the category prompts keep their usual mix of people and units (mostly inches, apart from the people the LANGUAGES rule adds).
+${seeds.slice(0, nSeeded).map(s => `- ${s.id} [${s.origin}] ${s.thing}`).join('\n')}` : '';
+  const recentBlock = recent.length ? `
+
+ALREADY ASKED on the last ${RECENT_NIGHTS} nights (prompt ids): ${[...new Set(recent)].join(', ')}.
+Apart from the 2–3 regression re-asks, do not write another prompt about an object in that list — pick a different thing in the category, not the same thing reworded.` : '';
+  log(`generating 25 prompts: ${nSeeded} from seeds${perCat ? ` + ${perCat} each in ${cats.join(' · ')}` : ''}`);
 
   const genText = await llm(
-    `You generate synthetic user prompts to probe a CNC/CAM "prompt-to-app" tool (Loom). Follow the generation rules in the PROBE.md excerpt. Output ONLY a JSON array, no fences, of {"id","persona","prior","prompt","note"} — id kebab-case unique, prior one of covered|decline|unsure (your honest prediction), note = one line on what the prompt probes.`,
-    `PROBE.md (generation rules — step 3):\n${probeDoc}\n\nCurrent failure-class ledger (for regression re-asks and to avoid re-probing the known-by-design):\n${ledger}\n\nTonight's categories (5 prompts each): ${cats.join(', ')}.\nGenerate the 25 prompts now.`,
+    `You generate synthetic user prompts to probe a CNC/CAM "prompt-to-app" tool (Loom). Follow the generation rules in the PROBE.md excerpt. Output ONLY a JSON array, no fences, of {"id","persona","prior","prompt","note","seed"?} — id kebab-case unique, prior one of covered|decline|unsure (your honest prediction), note = one line on what the prompt probes.`,
+    `PROBE.md (generation rules — step 3):\n${probeDoc}\n\nCurrent failure-class ledger (for regression re-asks and to avoid re-probing the known-by-design):\n${ledger}\n\n${perCat ? `Tonight's categories (${perCat} prompts each, the regression re-asks among them): ${cats.join(', ')}.` : 'No category prompts and no regression re-asks in this batch: all 25 prompts come from the seeds below.'}${seedBlock}${recentBlock}\n\nLANGUAGES: ${NON_ENGLISH} of the 25 prompts are written in a language other than English (Brian's floor: 30% of the batch). First the seed personas who write another language, each in their own; then make up the number with other prompts written as people elsewhere in the world, in their language and units — spread across languages and scripts (Spanish, Portuguese, Hindi, Arabic, Korean, Turkish, Swahili, Polish, Chinese and so on), no language more than twice. Ids and notes stay English; the note says what the prompt asks for.\n\nVOICE: these are 25 different people. No two prompts may open the same way or close the same way, and at most five may end in a question — most people state what they want, some ramble, some send a fragment.\nGenerate the 25 prompts now.`,
     6000);
   let prompts;
   try {
@@ -185,9 +220,17 @@ if (retriage) {
     finish('generation failed');
   }
   if (prompts.length < 15) { attention.push(`generation produced only ${prompts.length} prompts`); finish('generation too small'); }
-  const promptsFile = `${RUNS}${DAY}-prompts.json`;
+  // a "seed" that is not one of tonight's ids is the model filling the field in — drop it
+  for (const p of prompts) if (p.seed && !seeds.some(s => s.id === p.seed)) delete p.seed;
+  const promptsFile = `${RUNS}${DAY}${preview ? '-preview' : ''}-prompts.json`;
   writeFileSync(promptsFile, JSON.stringify(prompts, null, 1));
-  log(`${prompts.length} prompts → ${promptsFile}`);
+  const grown = prompts.map(p => p.seed).filter(Boolean);
+  if (grown.length && !dry && !preview) markUsed(grown, DAY);
+  log(`${prompts.length} prompts → ${promptsFile}${nSeeded ? ` (${grown.length} grown from seeds)` : ''}`);
+  if (preview) {
+    for (const p of prompts) console.log(`\n${p.seed ? `[seed: ${seeds.find(s => s.id === p.seed)?.thing ?? p.seed}]` : '[wheel]'} ${p.id} (${p.prior})\n  ${p.prompt}`);
+    process.exit(0);
+  }
   if (!noPhotos) pickPhotos();
   if (dry) finish('dry run — no live probes');
 

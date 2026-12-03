@@ -156,15 +156,15 @@
       display: block;
       font-size: .76rem;
       color: var(--mut);
-      margin: 8px 0 3px;
+      margin: 6px 0 2px;
     }
 
     input,
     textarea,
     select {
       width: 100%;
-      padding: 7px 9px;
-      font-size: .95rem;
+      padding: 4px 8px;
+      font-size: .9rem;
       border: 1px solid var(--input-border);
       border-radius: 8px;
       background: var(--input-bg);
@@ -178,8 +178,8 @@
     }
 
     button {
-      font-size: .95rem;
-      padding: 9px 16px;
+      font-size: .9rem;
+      padding: 7px 14px;
       border-radius: 9px;
       border: none;
       background: var(--btn-bg);
@@ -204,17 +204,17 @@
       padding: 5px 10px;
     }
 
-    /* the visitor-facing step buttons: draw, type, cut — big enough to hit
-       on a shop tablet, readable from arm's length */
+    /* the visitor-facing step buttons: draw, type, cut — the largest on the
+       page, still a comfortable touch target on a shop tablet */
     button.big {
-      font-size: 1.2rem;
-      padding: 14px 26px;
-      border-radius: 12px;
+      font-size: 1rem;
+      padding: 10px 18px;
+      border-radius: 10px;
     }
 
     .step {
-      margin-top: 16px;
-      padding-top: 12px;
+      margin-top: 12px;
+      padding-top: 10px;
       border-top: 1px solid var(--border);
     }
 
@@ -223,16 +223,16 @@
       align-items: center;
       gap: 10px;
       font-weight: 600;
-      font-size: 1.02rem;
-      margin-bottom: 8px;
+      font-size: .95rem;
+      margin-bottom: 4px;
     }
 
     .step-num {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 26px;
-      height: 26px;
+      width: 22px;
+      height: 22px;
       border-radius: 999px;
       background: var(--accent);
       color: #fff;
@@ -305,6 +305,37 @@
 
     .turn .did {
       margin-top: 2px;
+    }
+
+    /* the model's note about what it built: three lines until clicked. The
+       loop's own bookkeeping (checked against the weave, the query id) is
+       under-the-hood detail and shows only on an opened turn or with the
+       hood open. Declines always show. */
+    .turn .did {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .turn.open .did,
+    body.hood-open .turn .did {
+      display: block;
+      cursor: auto;
+    }
+
+    .turn .loop,
+    .turn .qid {
+      display: none;
+    }
+
+    .turn.open .loop,
+    .turn.open .qid,
+    body.hood-open .turn .loop,
+    body.hood-open .turn .qid {
+      display: block;
     }
 
     .turn .declined {
@@ -495,20 +526,28 @@
       margin: 0 0 2px;
     }
 
+    /* as many columns as fit: a design's eight numbers are two short rows,
+       not four full-width ones */
     #controls,
     #controlsMore {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0 12px;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 0 10px;
+      align-items: end;
     }
 
     #controls .ctl-text {
       grid-column: 1 / -1;
     }
 
+    #controls .ctl-wide,
+    #controlsMore .ctl-wide {
+      grid-column: span 2;
+    }
+
     #controls .ctl-text input {
-      font-size: 1.5rem;
-      padding: 12px 14px;
+      font-size: 1.15rem;
+      padding: 7px 10px;
       border: 2px solid var(--accent);
       border-radius: 10px;
     }
@@ -526,6 +565,16 @@
       font-size: .72rem;
       color: var(--mut);
       margin-top: 8px;
+    }
+
+    /* everything measured and explained about the build, behind one line */
+    #hood > summary b {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    #hood .numbers {
+      margin-top: 6px;
     }
 
     /* The re-weave overlay: shown while the weave + verify + preview
@@ -638,7 +687,7 @@
     <img src="../assets/loom-logo.jpg" alt="FabMo Loom">
     <div>
       <h1>FabMo Loom</h1>
-      <div class="sub">A ShopBot Project · <span id="app-version">v0.119</span> · <a href="gallery.html" title="Pictures of what Loom has built, each above the sentence that asked for it">gallery</a> · <a href="mobile.html" title="Photo → cut file, trimmed down for a phone">phone version</a></div>
+      <div class="sub">A ShopBot Project · <span id="app-version">v0.120</span> · <a href="gallery.html" title="Pictures of what Loom has built, each above the sentence that asked for it">gallery</a> · <a href="mobile.html" title="Photo → cut file, trimmed down for a phone">phone version</a></div>
     </div>
     <div class="spacer"></div>
     <button id="shopBtn" title="Machine cut area, material sheets, and the tool rack — system facts, set once"
@@ -781,7 +830,6 @@
       </div>
       <div class="verdict"><span id="badge" class="badge wait">…</span><span id="verdictText" class="numbers"></span>
       </div>
-      <div id="numbers" class="numbers"></div>
       <div id="errors" class="errors"></div>
       <div id="warnings" class="warnings"></div>
       <div class="step" id="stepCut" style="display:none">
@@ -803,10 +851,6 @@
         <div class="keynote"><span id="fabmoChip" style="display:none"></span> <span id="sheetChip"></span></div>
       </div>
       <div id="handoffs" class="btns"></div>
-      <div class="foot-note">The app is a document: prompts and sliders edit the same recipe, and every state runs the
-        full pipeline through the verifier. Stock auto-sizes to the content — the board shown is the minimum you must
-        fixture. The 3D view is the simulated cut surface (drag to rotate); 2D shows the toolpath. Exports unlock only
-        on VERIFIED. First run cuts air.</div>
       <details>
         <summary>recipe tools — save, open, add an image, freehand shapes</summary>
         <div class="btns">
@@ -819,9 +863,22 @@
             style="display:none">
         </div>
       </details>
-      <details>
-        <summary>the recipe (what the prompts are editing)</summary>
-        <pre id="recipeJson"></pre>
+      <!-- Under the hood: the measured numbers, the ingredients, what was
+         measured and why each choice was made, and the recipe itself. Shut by
+         default (a user asked for less text under the design, 2026-12); the
+         choice is remembered in this browser (loom:hood), and with it open
+         the turns on the left show their full notes too. -->
+      <details id="hood">
+        <summary><b>Under the hood</b> <span id="hoodSummary"></span></summary>
+        <div id="numbers" class="numbers"></div>
+        <div class="foot-note">The app is a document: prompts and sliders edit the same recipe, and every state runs the
+          full pipeline through the verifier. Stock auto-sizes to the content — the board shown is the minimum you must
+          fixture. The 3D view is the simulated cut surface (drag to rotate); 2D shows the toolpath. Exports unlock only
+          on VERIFIED. First run cuts air.</div>
+        <details>
+          <summary>the recipe (what the prompts are editing)</summary>
+          <pre id="recipeJson"></pre>
+        </details>
       </details>
     </section>
   </main>

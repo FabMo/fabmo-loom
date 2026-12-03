@@ -39,6 +39,7 @@ import { encodeQr, qrRuns } from './qr.mjs';
 import { LATTICE_ENTRIES } from './lattice.mjs';
 import { RIB_CHAIR_ENTRIES } from './ribchair.mjs';
 import { LINKER_LOG_ENTRIES } from './linkerlogs.mjs';
+import { holeFor, HARDWARE } from './hardware.mjs';
 
 const ringArea = (ring) => {
   let a = 0;
@@ -1474,6 +1475,8 @@ export const CATALOG = {
     doc: 'Drill round HOLES — a hang hole for a tag, mounting/screw holes, dowel holes, or a whole PATTERN of holes. Peck-plunges an endmill (plus one orbit per depth pass when the hole is larger than the bit) so each hole comes out the designed size; through the stock by default. A hole can be ANY size from the bit diameter up: up to 3× the bit it is bored (one orbit per pass); wider than that the whole circle is milled away in rings with the same bit (slower, and no loose slug is left), so never decline or shrink a large hole — a 2" cup hole with a 1/4" bit is fine. Only a hole SMALLER than the bit is refused. THREE ways to place: (1) position — relative to the content machined so far ("above" is the classic hang hole; "corners" places FOUR around it); (2) along — a shape id from the shapes section: "count" holes spaced EVENLY BY ARC LENGTH along it (an open curve runs end to end, endMargin inset; a closed shape\'s outline goes evenly around — bolt circles). "Five holes along the arch centerline" is a one-line open curve shape (the mid-radius arc) plus along: that id, count: 5 — the machine does the spacing math, and the pattern rides the same sliders as the shape; (3) at — EXPLICIT centers as semicolon-separated "x y" pairs in the working frame, {arithmetic} allowed, for irregular layouts. Holes must land INSIDE the part a later cutout frees (its fit check refuses strays).',
     params: {
       diameter: { type: 'number', default: 0.25, min: 0.05, max: 48, doc: 'finished hole diameter, inches — any size from the bit diameter up', bindable: true },
+      fits: { type: 'string', default: '', doc: 'a BOUGHT PART this hole is for, by its hardware-library id ("dowel-1/4", "dowel-3/8", "cord-1/8"…): the app then sizes the hole itself (diameter is ignored) and lists the part in the ingredients. Never work a dowel hole\'s diameter out by hand' },
+      fit: { type: 'string', default: 'snug', doc: 'with fits: "spin" (the part turns freely in the hole — an axle in a toy\'s body), "slip" (slides on by hand — a ring on a peg) or "snug" (taps in and is glued — a wheel on its axle)' },
       position: { type: 'string', default: 'above', doc: '"above", "below", "left", "right", or "center" of the content so far, or "corners" (4 holes around it); ignored when "along" or "at" is set' },
       along: { type: 'string', default: '', doc: 'a shape id to space holes along (open curve: end to end; closed shape: evenly around its outline)' },
       count: { type: 'number', default: 5, min: 1, max: 100, doc: 'along only: how many holes', bindable: true },
@@ -1484,7 +1487,14 @@ export const CATALOG = {
       toolDiameter: { type: 'number', default: 0.125, doc: 'endmill diameter, inches' },
       feedRate: { type: 'number', default: 60, doc: 'inches per minute' },
     },
-    run(p, ctx) {
+    run(p0, ctx) {
+      let p = p0, hw = null;
+      if (String(p.fits ?? '').trim()) {
+        hw = holeFor(p.fits, p.fit, ctx.hardwareFit);
+        if (hw.error) return { error: `bore_hole: ${hw.error}` };
+        if (hw.diameter < p.toolDiameter - 1e-9) return { error: `bore_hole: a ${hw.fit} hole for the ${hw.def.name} is ${hw.diameter}" — smaller than the ${formatDiameter(p.toolDiameter)} bit; use a smaller toolDiameter` };
+        p = { ...p, diameter: hw.diameter };
+      }
       const r = p.diameter / 2;
       // Wider than 3× the bit, one bore orbit would leave a core standing.
       // That used to be refused ("use pocket_shape") — a trap, not a limit:
@@ -1569,6 +1579,10 @@ export const CATALOG = {
         target: { type: 'region', rings, depth },
         bbox,
         previewHoles: centers.map(q => ({ x: q.x, y: q.y, r })),
+        ...(hw ? {
+          hardwareHoles: centers.map(q => ({ x: q.x, y: q.y, r, part: hw.part, fit: hw.fit })),
+          why: [`hole sized by the app for the ${hw.def.name}: ${hw.fit} fit = ${hw.diameter}"${hw.adjust ? ` (includes this shop's ${hw.adjust > 0 ? '+' : ''}${hw.adjust}" fit correction)` : ''}`],
+        } : {}),
       };
     },
   },
@@ -1590,7 +1604,7 @@ export const CATALOG = {
       height: { type: 'number', default: 4, template: true, doc: 'rectangle outline: height, inches', bindable: true },
       cornerRadius: { type: 'number', default: 0.125, doc: 'rectangle outline: corner radius, inches' },
       diameter: { type: 'number', default: 4, template: true, doc: 'circle outline: diameter, inches', bindable: true },
-      features: { type: 'object', default: [], doc: 'the features, any order: [{shape, depth, …}]. shape "circle" {x, y, diameter}; "rectangle" {x, y, width, height, cornerRadius?, angle?}; "slot" {x, y, width, height, angle?} (a round-ended slot, width the long way); or a closed shape id {shape:"<id>"}: draw the shape ABOUT THE ORIGIN and x/y place that origin, measured from the part\'s center exactly like every other feature. depth: "through" or inches below the top face. angle: degrees counter-clockwise about the feature center. Repeat one feature at several places with at: "x y; x y; …" instead of x/y. Every number may be a number, or arithmetic over control and derived ids ("len/2 - 1").' },
+      features: { type: 'object', default: [], doc: 'the features, any order: [{shape, depth, …}]. shape "circle" {x, y, diameter} — or, for a hole that takes a BOUGHT PART, {x, y, fits:"dowel-1/4", fit:"spin"|"slip"|"snug"} and the app sizes it (see bore_hole fits); "rectangle" {x, y, width, height, cornerRadius?, angle?}; "slot" {x, y, width, height, angle?} (a round-ended slot, width the long way); or a closed shape id {shape:"<id>"}: draw the shape ABOUT THE ORIGIN and x/y place that origin, measured from the part\'s center exactly like every other feature. depth: "through" or inches below the top face. angle: degrees counter-clockwise about the feature center. Repeat one feature at several places with at: "x y; x y; …" instead of x/y. Every number may be a number, or arithmetic over control and derived ids ("len/2 - 1").' },
       toolDiameter: { type: 'number', default: 0.25, doc: 'the main endmill, inches — used for the cutout and every feature it fits; smaller features get a smaller bit from the drawer automatically' },
       feedRate: { type: 'number', default: 80, doc: 'inches per minute' },
       posX: { type: 'number', default: 0, template: true, doc: 'built-in outlines only: ABSOLUTE X of the part\'s center, inches; 0/absent = centered on the content machined so far (or the origin)' },
@@ -1678,10 +1692,16 @@ export const CATALOG = {
           const cx = origin.x + sp.x, cy = origin.y + sp.y;
           const turn = (ring) => (ang.value ? ring.map(q => ({ x: cx + (q.x - cx) * ca - (q.y - cy) * sa, y: cy + (q.x - cx) * sa + (q.y - cy) * ca })) : ring);
           if (kind === 'circle') {
-            const dia = num(f.diameter, 'a diameter', fi);
+            // a hole for a BOUGHT PART is sized by the hardware library, never by the model
+            let hw = null;
+            if (String(f.fits ?? '').trim()) {
+              hw = holeFor(f.fits, f.fit, ctx.hardwareFit);
+              if (hw.error) return { error: `part: feature ${fi + 1}: ${hw.error}` };
+            }
+            const dia = hw ? { value: hw.diameter } : num(f.diameter, 'a diameter', fi);
             if (dia.error) return dia;
             if (!(dia.value > 0)) return { error: `part: feature ${fi + 1} diameter must be more than 0` };
-            feats.push({ regions: [{ outer: circleRing(cx, cy, dia.value / 2), holes: [] }], depth, through, circle: { x: cx, y: cy, r: dia.value / 2 }, label: `${formatDiameter(dia.value)} hole` });
+            feats.push({ regions: [{ outer: circleRing(cx, cy, dia.value / 2), holes: [] }], depth, through, circle: { x: cx, y: cy, r: dia.value / 2 }, label: hw ? `${hw.fit} hole for the ${hw.def.name} (${dia.value}")` : `${formatDiameter(dia.value)} hole`, ...(hw ? { hw: { part: hw.part, fit: hw.fit } } : {}) });
           } else if (kind === 'rectangle' || kind === 'slot') {
             const w = num(f.width, 'a width', fi), h = num(f.height, 'a height', fi);
             if (w.error) return w; if (h.error) return h;
@@ -1853,18 +1873,55 @@ export const CATALOG = {
       });
       if (!prof.moves?.length) return { error: 'part: the outline could not be cut — it is too small or too tight for the bit' };
       const throughN = interior.filter(f => f.through).length;
+      const hwHoles = interior.filter(f => f.hw && f.circle).map(f => ({ x: f.circle.x, y: f.circle.y, r: f.circle.r, part: f.hw.part, fit: f.hw.fit }));
       ops.push({
         subName: 'cut free',
         tool: { name: `${formatDiameter(D)} endmill`, diameter: D }, cutter: { type: 'flat', diameter: D },
         feedRate: p.feedRate, plungeRate: 30, moves: prof.moves,
         target: { type: 'profile', side: 'outside', rings: [ring], depth: T },
         previewRing: ring, previewTabs: prof.tabs,
+        ...(hwHoles.length ? { hardwareHoles: hwHoles } : {}),
         cutsRoot: edgeToken,
         warnings: [...warnings, ...hold.notes, ...profNotes(prof)],
         why: [`planned by the app: ${interior.length} feature${interior.length === 1 ? '' : 's'} (${throughN} through) in ${groups.size} group${groups.size === 1 ? '' : 's'}, cut shallow to deep, the outline last`],
       });
       const bb = ringBBox([ring]);
       return { ops, bbox: { minX: bb.minX - D / 2, minY: bb.minY - D / 2, maxX: bb.maxX + D / 2, maxY: bb.maxY + D / 2 } };
+    },
+  },
+
+  // FIT COUPON: store-bought dowels are rarely their nominal size, and a
+  // hole that is 0.005" off is the difference between a glued joint and a
+  // wheel that falls off. One small strip, cut once per dowel, finds the
+  // shop's number: five holes stepping through the snug size, each marked
+  // with as many dimples as its number. The user says which hole the dowel
+  // taps into and set_hardware_fit records the correction.
+  fit_coupon: {
+    doc: 'Cut a FIT COUPON for a bought part: a small strip with FIVE test holes stepping in size around the snug fit, hole 1 the tightest, each marked underneath with as many dimples as its number (hole 3 is the size the app uses today). The user pushes their actual dowel into each and reports the hole it taps into snugly; a set_hardware_fit action then corrects every hole cut for that part. Offer it whenever a design depends on a dowel fitting well (wheels glued to an axle) and the user has not said their dowel has been checked — as a suggest chip, or build it when asked ("make me a test strip for my 1/4 dowel"). It is a whole piece by itself: nothing else goes on it.',
+    wrapsContent: true,
+    params: {
+      fits: { type: 'string', default: 'dowel-1/4', doc: 'the hardware-library id of the dowel to test' },
+      step: { type: 'number', default: 0.005, min: 0.002, max: 0.01, doc: 'size step between neighbouring holes, inches' },
+    },
+    run(p, ctx) {
+      const hw = holeFor(p.fits, 'snug', ctx.hardwareFit);
+      if (hw.error) return { error: `fit_coupon: ${hw.error}` };
+      if (hw.def.kind !== 'dowel') return { error: `fit_coupon: a ${hw.def.name} needs no fit test — its hole only has to pass it` };
+      const N = 5, mid = 3, d = hw.diameter;
+      const pitch = Math.max(d + 0.5, 1.1), W = N * pitch, H = d + 1.2;
+      const features = [], holes = [];
+      for (let n = 1; n <= N; n++) {
+        const x = (n - (N + 1) / 2) * pitch, dia = +(d + (n - mid) * p.step).toFixed(4);
+        holes.push({ n, diameter: dia });
+        features.push({ shape: 'circle', x, y: 0.3, diameter: dia, depth: 'through' });
+        for (let k = 0; k < n; k++) features.push({ shape: 'circle', x: x + (k - (n - 1) / 2) * 0.2, y: -(d / 2) - 0.2, diameter: 0.125, depth: 0.04 });
+      }
+      const r = CATALOG.part.run({
+        ...Object.fromEntries(Object.entries(CATALOG.part.params).map(([k, v]) => [k, v.default])),
+        outline: 'rectangle', width: W, height: H, cornerRadius: 0.2, features, toolDiameter: 0.125, feedRate: 60,
+      }, ctx);
+      if (r.error) return { error: `fit_coupon: ${r.error}` };
+      return { ...r, coupon: { part: hw.part, name: hw.def.name, step: p.step, current: mid, holes } };
     },
   },
 

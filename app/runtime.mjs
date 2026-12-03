@@ -25,6 +25,7 @@ import { composeJob, postJobToSbp, postJobToGcode } from '../ir/job.js';
 import { verifyJob } from '../ir/verify.js';
 import { checkMachinability } from '../ir/machinability.js';
 import { recommendFeeds, DEFAULT_MACHINE, MATERIALS } from '../ir/tools.js';
+import { HARDWARE, fitAdjusts, shopLength, roundUp16, sticksFor } from './hardware.mjs';
 
 export const EMPTY_RECIPE = {
   version: 2,                  // recipe grammar version (migrations key on this)
@@ -590,6 +591,7 @@ function applyFrame(r, frame, opId) {
     if (sub.previewRing) sub.previewRing = t.ring(sub.previewRing);
     if (sub.previewRegions) sub.previewRegions = sub.previewRegions.map(t.region);
     if (sub.previewHoles) sub.previewHoles = sub.previewHoles.map(t.pt);
+    if (sub.hardwareHoles) sub.hardwareHoles = sub.hardwareHoles.map(t.pt);
     if (sub.previewTabs) sub.previewTabs = sub.previewTabs.map(t.pt);
     if (sub.previewVee) {
       sub.previewVee = {
@@ -806,6 +808,158 @@ function buildStackAssembly(scopes, built, thickness, spec, warnings) {
   return { kind: 'stack', align, layers: panels.length, height: panels.length * thickness, box: [maxX - minX, panels.length * thickness, maxZ - minZ], panels };
 }
 
+// ---- rolling assembly: a body on wheels, on BOUGHT dowel axles ----------
+// recipe.assembly {kind:'rolling'}: the pull toy. The pieces are authored
+// as a SIDE VIEW (x along the toy, y up): the body carries one hole per
+// axle, each wheel one hole, all sized by the hardware library (bore_hole /
+// part `fits`). A piece with two or more dowel holes is a BODY layer
+// (several glue up into a thicker body, lined up on their axle holes);
+// a piece with one is a WHEEL, and wheels pair onto the axles in pipeline
+// order, left axle first. The app then works out what the model must never
+// narrate: how long to cut each axle, whether anything can turn, and
+// whether the body clears the floor. The dowels are drawn as ghosts — they
+// are in the design, not in the board.
+export const AXLE_GAP = 1 / 16;        // a washer's worth between wheel and body
+export const GROUND_CLEARANCE = 0.125; // less than this and the body drags
+
+function closedPieces(scopes, built) {
+  const out = [];
+  scopes.forEach((s, si) => {
+    if (!s.closed || s.absorbed) return;
+    const mine = built.filter(e => e.piece === si);
+    const cutouts = mine.filter(e => e.r.previewRing?.length >= 3 && !e.r.rib);
+    if (!cutouts.length) return;
+    const outer = cutouts[cutouts.length - 1];
+    const hw = mine.flatMap(e => e.r.hardwareHoles ?? []);
+    const round = mine.flatMap(e => e.r.previewHoles ?? []).filter(h => h?.r > 0);
+    for (const h of hw) if (!round.some(b => Math.hypot(b.x - h.x, b.y - h.y) < 1e-4)) round.push(h);
+    out.push({ id: outer.op.id, ring: outer.r.previewRing, nested: cutouts.slice(0, -1).map(e => e.r.previewRing), round, hw });
+  });
+  return out;
+}
+
+function buildRollingAssembly(scopes, built, thickness, warnings) {
+  const t = thickness;
+  const isDowel = (h) => HARDWARE[h.part]?.kind === 'dowel';
+  const byXY = (a, b) => (a.x - b.x) || (a.y - b.y);
+  const pieces = closedPieces(scopes, built)
+    .map(p => ({ ...p, dowels: p.hw.filter(isDowel).sort(byXY) }))
+    .filter(p => p.dowels.length);
+  if (pieces.length < 2) {
+    warnings.push('rolling: a rolling toy needs a body piece and wheel pieces, each with a hole made for the axle dowel (bore_hole with fits) — nothing to assemble yet');
+    return null;
+  }
+  // the body: any piece carrying two or more axle holes. A one-axle toy
+  // (a wheelbarrow, a two-wheeled cart) has none, and is told apart by its
+  // fit — the first piece, when its hole is the only kind the wheels do
+  // not have. Otherwise there is no body yet (still to be drawn, or
+  // failed): say so instead of promoting a wheel.
+  let body = pieces.filter(p => p.dowels.length >= 2);
+  if (!body.length && pieces.slice(1).every(p => p.dowels[0].fit !== pieces[0].dowels[0].fit)) body = [pieces[0]];
+  if (!body.length) {
+    warnings.push('rolling: there is no body yet — the body is the piece that carries the axle holes (one per axle); the wheels are cut and waiting for it');
+    return null;
+  }
+  const wheels = pieces.filter(p => !body.includes(p));
+  const B0 = body[0];
+  const axles = B0.dowels.map(h => ({ dx: h.x - B0.dowels[0].x, dy: h.y - B0.dowels[0].y, part: h.part, bodyFit: h.fit, wheels: [] }));
+  for (const L of body.slice(1)) {
+    const off = axles.filter(a => !L.dowels.some(h => Math.hypot(h.x - L.dowels[0].x - a.dx, h.y - L.dowels[0].y - a.dy) < 0.02)).length;
+    if (off) warnings.push(`rolling: body layer "${L.id}" does not carry ${off === axles.length ? 'the' : `${off} of the`} axle holes where "${B0.id}" has them — the layers will not line up on the axles`);
+  }
+  wheels.forEach((w, k) => {
+    const a = axles[Math.floor(k / 2)];
+    if (!a) { warnings.push(`rolling: wheel "${w.id}" has no axle left to go on (${axles.length} axle${axles.length > 1 ? 's' : ''} take ${axles.length * 2} wheels)`); return; }
+    const h = w.dowels[0];
+    const d = w.ring.map(q => Math.hypot(q.x - h.x, q.y - h.y));
+    if (h.part !== a.part) warnings.push(`rolling: wheel "${w.id}" is bored for the ${HARDWARE[h.part].name} but its axle hole in the body is for the ${HARDWARE[a.part].name}`);
+    a.wheels.push({ piece: w, hole: h, far: Math.max(...d), near: Math.min(...d) });
+  });
+  // body frame: x, y relative to the first body layer's first axle hole
+  const rel = (L) => (q) => ({ x: q.x - L.dowels[0].x, y: q.y - L.dowels[0].y });
+  const bodyPts = body.flatMap(L => L.ring.map(rel(L)));
+  const bodyMinY = Math.min(...bodyPts.map(q => q.y));
+  const n = body.length;
+  const length = n * t + 2 * t + 2 * AXLE_GAP;
+  const cut = roundUp16(length);
+  const report = [];
+  for (const [i, a] of axles.entries()) {
+    const which = axles.length > 1 ? `axle ${i + 1}` : 'the axle';
+    if (a.wheels.length < 2) warnings.push(`rolling: ${which} has ${a.wheels.length} wheel${a.wheels.length === 1 ? '' : 's'} — each axle takes two (one each side of the body)`);
+    const wf = a.wheels.map(w => w.hole.fit);
+    const wheelsHold = wf.length > 0 && wf.every(f => f === 'snug');
+    if (a.bodyFit === 'spin' && !wheelsHold && wf.length) warnings.push(`rolling: on ${which} the wheel holes are a ${wf.find(f => f !== 'snug')} fit — nothing stops a loose wheel sliding off the end. Make the wheel holes fit "snug" (glued to the axle) and let the axle spin in the body`);
+    else if (a.bodyFit !== 'spin' && wheelsHold) warnings.push(`rolling: on ${which} nothing can turn — the wheels are snug on the axle and the axle is ${a.bodyFit} in the body. Make the BODY holes fit "spin"`);
+    else if (a.bodyFit !== 'spin' && wf.length) warnings.push(`rolling: on ${which} the axle is fixed in the body and the wheels turn loose on it — nothing stops them sliding off the ends. Make the body holes fit "spin" and the wheel holes "snug"`);
+    const near = a.wheels.length ? Math.min(...a.wheels.map(w => w.near)) : 0;
+    const far = a.wheels.length ? Math.max(...a.wheels.map(w => w.far)) : 0;
+    const clearance = a.wheels.length ? bodyMinY - (a.dy - near) : null;
+    if (clearance != null && clearance < GROUND_CLEARANCE - 1e-6) {
+      warnings.push(`rolling: the body drags — on ${which} the wheels reach ${near.toFixed(2)}" below the axle but the body hangs ${(a.dy - bodyMinY).toFixed(2)}" below it (${clearance <= 0 ? 'the wheels never touch the floor' : `only ${clearance.toFixed(2)}" of clearance`}). Use bigger wheels or put the axle holes lower on the body`);
+    }
+    report.push({ part: a.part, name: HARDWARE[a.part].name, length: cut, bodyFit: a.bodyFit, wheelFits: wf, wheels: a.wheels.length, clearance: clearance == null ? null : +clearance.toFixed(3), waddle: +(far - near).toFixed(3) });
+  }
+  // world frame (Y up, the toy standing on y = 0, x along it, z across):
+  // wheel | gap | body layers | gap | wheel, the dowel centered through all
+  const placed = [];
+  const zOff = (cut - length) / 2;
+  body.forEach((L, k) => placed.push({ id: L.id, rings: [L.ring, ...L.nested, ...L.round.map(h => circleRing(h.x, h.y, h.r))], sx: -L.dowels[0].x, sy: -L.dowels[0].y, z: zOff + t + AXLE_GAP + k * t, pts: L.ring.map(rel(L)) }));
+  for (const a of axles) a.wheels.forEach((w, side) => {
+    const sx = a.dx - w.hole.x, sy = a.dy - w.hole.y;
+    placed.push({ id: w.piece.id, rings: [w.piece.ring, ...w.piece.nested, ...w.piece.round.map(h => circleRing(h.x, h.y, h.r))], sx, sy, z: zOff + (side ? t + 2 * AXLE_GAP + n * t : 0), pts: w.piece.ring.map(q => ({ x: q.x + sx, y: q.y + sy })) });
+  });
+  const all = placed.flatMap(p => p.pts);
+  const minX = Math.min(...all.map(q => q.x)), maxX = Math.max(...all.map(q => q.x));
+  const minY = Math.min(...all.map(q => q.y)), maxY = Math.max(...all.map(q => q.y));
+  const panels = placed.map(p => ({
+    id: p.id, thickness: t, rings: p.rings,
+    sheet: { x: 0, y: 0, rot: 0 },
+    world: { origin: [p.sx - minX, p.sy - minY, p.z], u: [1, 0, 0], v: [0, 1, 0] },
+    setup: 1, active: true,
+  }));
+  axles.forEach((a, i) => panels.push({
+    id: `axle-${i + 1}`, thickness: cut, bought: true,
+    rings: [circleRing(0, 0, HARDWARE[a.part].diameter / 2, 24)],
+    sheet: { x: 0, y: 0, rot: 0 },
+    world: { origin: [a.dx - minX, a.dy - minY, 0], u: [1, 0, 0], v: [0, 1, 0] },
+    setup: 1, active: false,
+  }));
+  return { kind: 'rolling', bodyLayers: n, wheels: wheels.length, axles: report, axleLength: cut, box: [maxX - minX, maxY - minY, cut], panels };
+}
+
+// ---- bought parts → the ingredients list --------------------------------
+// Every hole made for a bought part (`hardwareHoles` on a built op) puts
+// that part on the list, with what the app can work out about it: a rolling
+// assembly's axles get a count and a cut length, a stack's peg its height.
+function hardwareIngredients(built, assemblies) {
+  const holes = built.flatMap(e => e.r.hardwareHoles ?? []);
+  const rolling = assemblies.find(a => a.kind === 'rolling');
+  const stack = assemblies.find(a => a.kind === 'stack');
+  const out = [];
+  for (const part of [...new Set(holes.map(h => h.part))]) {
+    const def = HARDWARE[part];
+    if (!def) continue;
+    const mine = holes.filter(h => h.part === part);
+    if (def.kind === 'cord') {
+      out.push({ kind: 'hardware', item: def.name, qty: 1, note: `the pull string — about ${def.length}", knotted behind its hole` });
+      continue;
+    }
+    const axles = (rolling?.axles ?? []).filter(a => a.part === part);
+    let qty = 1, note;
+    if (axles.length) {
+      qty = sticksFor(def, axles.map(a => a.length));
+      note = `cut ${axles.length} axle${axles.length > 1 ? 's' : ''} ${shopLength(axles[0].length)} long; glue the wheels on and check they will not pull off — a loose wheel is a choking hazard for a child under 3`;
+    } else if (stack) {
+      note = `a peg through the whole stack is ${shopLength(stack.height)} long, plus whatever a base or handle needs`;
+    } else {
+      const fits = [...new Set(mine.map(h => h.fit))].join(' / ');
+      note = `${mine.length} hole${mine.length > 1 ? 's' : ''} cut for it (${fits} fit) — cut it to the length the design needs`;
+    }
+    out.push({ kind: 'hardware', item: `${def.name}, ${def.stick}" stick`, qty, note });
+  }
+  return out;
+}
+
 export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}, placeAt = null) {
   const errors = [];
   const stock = recipe.stock;
@@ -865,6 +1019,7 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     shapes: bs.shapes,
     stock: { thickness: stock.thickness },   // W×H not known until content runs
     shop: shop ?? {},
+    hardwareFit: fitAdjusts(recipe, shop),   // bought-part fit corrections (app/hardware.mjs)
     safeZ: 0.5,
     rpm: 14000,
     contentBBox: null,
@@ -888,6 +1043,8 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
   // no assembly to preview; it reports what the kit holds instead, for the
   // UI and for the model's second look
   const kits = [];
+  // fit coupons cut by this job (fit_coupon): which hole is which size
+  const coupons = [];
   // published frames (id → {cx, cy, rot, w, h, ctx}) — see applyFrame above
   const frames = {};
   // framed content's PANEL-LOCAL footprint (pocket / V-carve regions
@@ -1149,6 +1306,7 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     if (r.assembly) assemblies.push({ opId: op.id, ...r.assembly });
     if (r.setups) setups.push({ opId: op.id, ...r.setups });
     if (r.kit) kits.push({ opId: op.id, ...r.kit });
+    if (r.coupon) coupons.push({ opId: op.id, ...r.coupon });
     for (const f of r.frames ?? []) frames[f.id] = { ...f, publisher: op.id };
     for (const ing of r.ingredients ?? []) addIngredient(ingredients, ing, op.id);
     // a catalog verb may lower to SEVERAL machine operations (e.g. a bulk
@@ -1216,6 +1374,11 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     const asm = buildStackAssembly(scopes, built, stock.thickness, recipe.assembly, strategyWarnings);
     if (asm) assemblies.push({ opId: 'assembly', ...asm });
   }
+  if (recipe.assembly?.kind === 'rolling' && !errors.length) {
+    const asm = buildRollingAssembly(scopes, built, stock.thickness, strategyWarnings);
+    if (asm) assemblies.push({ opId: 'assembly', ...asm });
+  }
+  for (const ing of hardwareIngredients(built, assemblies)) addIngredient(ingredients, ing, 'hardware');
   // engraving mounted on a guest panel rides the panel into its assembled
   // pose: a framed op's local regions become blind pockets on that panel.
   // Frame-local (0,0) is the panel body's center; the panel's rings live
@@ -1486,7 +1649,7 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     report, machinability, job, composed, rationale, ingredients,
     // separate pieces this one run frees (nested cutouts count once)
     pieces,
-    preview: { built, placement, stock: autoStock, shapeOutlines, assemblies, setups, kits },
+    preview: { built, placement, stock: autoStock, shapeOutlines, assemblies, setups, kits, coupons },
   };
   if (result.ok) {
     result.sbp = postJobToSbp(job, composed, { title: `Loom — ${recipe.name}` });

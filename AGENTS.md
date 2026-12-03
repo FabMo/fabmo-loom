@@ -273,6 +273,50 @@ two kerfs touch. Built entries carry `piece` and `r.pieceShift` (main.js
 subtracts the shift when a drag writes posX/posY); the result carries
 `pieces` (nested cutouts count once) for the observation and claims.
 
+### Bought parts (the hardware library, `app/hardware.mjs`)
+
+A design may lean on a few stock parts from a hardware store - a dowel as
+an axle or a peg, cord as a pull string. ONE RULE keeps Loom what it is:
+**a bought part is only ever cut to length, never shaped.** Everything else
+is still cut from the sheet. The library (`HARDWARE`) says what a hole must
+measure for a part to fit; the model never types that diameter.
+
+- **Fit is the feature.** A hole "for a 1/4 dowel" is three sizes
+  (`FIT_ALLOWANCE`): `spin` (+1/32, the axle turns in it), `slip` (+0.010,
+  slides on by hand), `snug` (nominal, tapped in and glued). `bore_hole`
+  takes `fits` + `fit`; a `part` circle feature takes the same in place of
+  `diameter`. Both go through `holeFor` and tag what they cut as
+  `hardwareHoles` ({x, y, r, part, fit}) on the built op, which
+  `applyFrame` carries through piece layout like every preview field.
+- **Store dowels are not nominal.** `recipe.hardwareFit` ({part: inches},
+  action `set_hardware_fit`, clamped to ±`FIT_ADJUST_LIMIT`) is added to
+  every hole cut for that part; `shop.hardwareFit` is the same thing at
+  shop level (read by `fitAdjusts`, no settings UI yet). `fit_coupon` cuts
+  the strip that finds the number: five through holes stepping around the
+  current snug size, hole n marked with n dimples, reported to the model
+  as `preview.coupons`. It delegates to the `part` planner - no new CAM.
+- **The app computes what to buy.** `hardwareIngredients` turns the tagged
+  holes into `hardware` lines: a rolling assembly's axles get a count and a
+  cut length, a stack's peg its height, anything else "cut to suit". The
+  model reads them under INGREDIENTS and may not invent a length.
+- **`recipe.assembly = {kind:'rolling'}`** (`buildRollingAssembly`) is the
+  pull toy: pieces authored as a side view (x along, y up). A piece with
+  two or more dowel holes is a body layer (several glue up, lined up on
+  the axle holes); one with a single hole is a wheel, paired onto the axles
+  in pipeline order. It publishes poses (the dowels as `active: false,
+  bought: true` ghost panels - in the design, not in the board), the axle
+  length (layers + two wheels + two `AXLE_GAP`, rounded UP to 1/16), and
+  `rolling:` WARNINGS for what the verifier cannot know: the body drags
+  (judged at the SHORT side of an off-centre wheel), nothing can turn,
+  loose wheels will slide off, an axle is short a wheel, there is no body
+  yet. They are warnings, not errors: the cut is sound either way.
+- The rule in the prompt is `HARDWARE_RULE` (always on - `bore_hole` is a
+  core verb). A new library part needs: an entry in `HARDWARE`, its fit
+  semantics, how its quantity and length are computed, and a case in
+  `test/hardware-test.mjs`, which measures every hole on the simulated cut
+  and off the motion. Do not add a part whose hole Loom cannot cut from the
+  top face, or one that has to be shaped to be used.
+
 ### Kits of loose parts (no assembly)
 
 `linker_logs` (app/linkerlogs.mjs — Bill Young's notched play planks) is a

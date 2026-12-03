@@ -168,6 +168,7 @@ function renderControls() {
   for (const c of recipe.controls) {
     const wrap = document.createElement('div');
     if (c.type === 'text') wrap.className = 'ctl-text';
+    else if (c.type === 'choice') wrap.className = 'ctl-wide';   // option labels are sentences
     const label = document.createElement('label');
     label.textContent = c.label ?? c.id;
     let input;
@@ -596,13 +597,18 @@ function whyCurveLine(curve) {
 // The ingredients list: sheets by thickness and hardware, computed by the
 // weave (runtime addIngredient) — a question to the shop, answered in the
 // prompt box ("I only have 3/4" plywood").
-function ingredientsHtml(r) {
-  const lines = ingredientLines(r.ingredients ?? []);
-  if (!lines.length) return '';
+function ingredientsHead(r) {
+  if (!ingredientLines(r.ingredients ?? []).length) return '';
   const sheets = (r.ingredients ?? []).filter(i => i.kind === 'sheet');
   const thicknesses = new Set(sheets.map(i => i.thickness));
   const hw = (r.ingredients ?? []).filter(i => i.kind === 'hardware').reduce((n, i) => n + i.qty, 0);
   const head = `${sheets.reduce((n, i) => n + i.count, 0)} sheet${sheets.length !== 1 || sheets[0]?.count !== 1 ? 's' : ''}${thicknesses.size > 1 ? ` in ${thicknesses.size} thicknesses` : ''}${hw ? ` · ${hw} hardware item${hw > 1 ? 's' : ''}` : ''}`;
+  return head;
+}
+function ingredientsHtml(r) {
+  const lines = ingredientLines(r.ingredients ?? []);
+  if (!lines.length) return '';
+  const head = ingredientsHead(r);
   return `<details open><summary>ingredients — ${head}</summary>${lines.map(escapeHtml).join('<br>')}<br><small>computed from the layout, not narrated — say what you don't have and the design changes</small></details>`;
 }
 
@@ -647,8 +653,12 @@ function render() {
     // rides next to the badge, the breakdown stays in the numbers line
     const runMin = r.report.stats.estRunTimeMin;
     const runTxt = runMin >= 90 ? `${(runMin / 60).toFixed(1)} hr` : `${Math.max(1, Math.round(runMin))} min`;
-    $('verdictText').textContent = `this exact motion was measured, not assumed · ≈ ${runTxt} on the machine`;
-    $('numbers').innerHTML = `<b>${r.report.stats.moveCount.toLocaleString()}</b> moves · <b>${r.report.stats.cutLength}"</b> of cut · ≈ <b>${r.report.stats.estCutTimeMin} min</b> cutting + <b>${r.report.stats.rapidLength}"</b> of jog` +
+    // beside the badge: only what a person plans around (time, what to buy);
+    // the measured numbers and the reasoning sit under the hood
+    const buy = ingredientsHead(r);
+    $('verdictText').textContent = `≈ ${runTxt} on the machine${buy ? ` · ${buy}` : ''}`;
+    $('hoodSummary').textContent = `— ${r.report.stats.moveCount.toLocaleString()} moves measured · ingredients · why these choices`;
+    $('numbers').innerHTML = `this exact motion was measured, not assumed: <b>${r.report.stats.moveCount.toLocaleString()}</b> moves · <b>${r.report.stats.cutLength}"</b> of cut · ≈ <b>${r.report.stats.estCutTimeMin} min</b> cutting + <b>${r.report.stats.rapidLength}"</b> of jog` +
       (r.report.stats.toolchangeCount > 1 ? ` · <b>${r.report.stats.toolchangeCount}</b> tool mounts` : '') + ingredientsHtml(r) + measurements + whyHtml(r);
     const st = r.preview?.stock;
     // sheet-fit tag: the user's declared material wins; 4×8 (96×48, the
@@ -672,6 +682,7 @@ function render() {
     $('verdictText').textContent = nothingYet ? 'describe an app to begin' : 'the verifier refused this state';
     // a refused job's decision record still teaches — show it when built
     $('numbers').innerHTML = measurements + whyHtml(r);
+    $('hoodSummary').textContent = nothingYet ? '' : '— what was measured, and why';
     $('minStock').textContent = '';
   }
   $('errors').textContent = (r.preview?.empty && r.errors[0]?.includes('no operations')) ? '' : r.errors.join('\n');
@@ -1195,6 +1206,13 @@ function addTurn(html, isErr = false) {
   const div = document.createElement('div');
   div.className = 'turn' + (isErr ? ' err' : '');
   div.innerHTML = html;
+  // the model's note is clamped to three lines (index.html .turn .did);
+  // a click opens that turn in full, with the loop's bookkeeping
+  const did = div.querySelector('.did');
+  if (did) {
+    did.title = 'Click for the full note';
+    did.addEventListener('click', () => div.classList.toggle('open'));
+  }
   $('history').prepend(div);
   return div;
 }
@@ -1616,7 +1634,7 @@ async function generate(resume = null) {
     const loopNote = (out.rolledBack
       ? `<div class="declined">↺ a later correction broke verification — kept the earlier version that passed</div>`
       : out.revised
-        ? `<div class="declined">↻ checked against the weave${out.fixes ? ` — ${out.fixes} correction${out.fixes === 1 ? '' : 's'} applied` : ''}${out.summary.trim() !== out.firstSummary.trim() ? ', summary revised' : ''}</div>`
+        ? `<div class="declined loop">↻ checked against the weave${out.fixes ? ` — ${out.fixes} correction${out.fixes === 1 ? '' : 's'} applied` : ''}${out.summary.trim() !== out.firstSummary.trim() ? ', summary revised' : ''}</div>`
         : '') + claimNote;
     const declined = out.declined.length
       ? `<div class="declined">declined: ${out.declined.map(d => `${escapeHtml(d.what)} — ${escapeHtml(d.why)}`).join('; ')} <i>(logged as a gap report)</i></div>` : '';
@@ -1692,7 +1710,7 @@ const STARTER_CHIPS = [
 ];
 
 const TEXT_STRATEGIES = new Set(['vcarve_text', 'outline_text', 'pocket_text', 'texture_text']);
-const CUTOUT_STRATEGIES = new Set(['disc_cutout', 'shape_cutout', 'tag_cutout', 'part']);
+const CUTOUT_STRATEGIES = new Set(['disc_cutout', 'shape_cutout', 'tag_cutout', 'part', 'fit_coupon']);
 const TEXTURE_STRATEGIES = new Set(['texture_field', 'texture_text']);
 
 function refinementChips(rec) {
@@ -1765,6 +1783,17 @@ $('prompt').addEventListener('keydown', (e) => {
     if (selectBlank(from) || selectBlank(0)) e.preventDefault();
   }
 });
+// Under the hood: shut unless this browser opened it (loom:hood). Open, the
+// turns on the left show their full notes as well (body.hood-open).
+{
+  const hood = $('hood');
+  hood.open = localStorage.getItem('loom:hood') === '1';
+  document.body.classList.toggle('hood-open', hood.open);
+  hood.addEventListener('toggle', () => {
+    localStorage.setItem('loom:hood', hood.open ? '1' : '0');
+    document.body.classList.toggle('hood-open', hood.open);
+  });
+}
 $('btn3d').addEventListener('click', () => { viewMode = '3d'; localStorage.setItem('loom:view', '3d'); refreshPreview(); });
 $('btn2d').addEventListener('click', () => { viewMode = '2d'; localStorage.setItem('loom:view', '2d'); refreshPreview(); });
 $('reset').addEventListener('click', () => {

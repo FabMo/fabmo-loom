@@ -45,7 +45,11 @@ probing.
    `{ id, persona, prior, prompt, note?, asset? }` — same shape as
    `prompts.mjs`.
    - Pick 5 categories from the wheel below by rotation (day-of-year mod
-     wheel length, take 5 consecutive), 5 prompts each.
+     wheel length, take 5 consecutive). With human seeds on hand (step 3a)
+     the batch is 10 prompts grown from seeds + 3 per category; with none,
+     5 per category.
+   - Do not repeat an object asked on the last 21 nights (the regression
+     re-asks excepted) — `nightly.mjs` lists the recent prompt ids.
    - Anchor in real project archetypes (Instructables/forum/shop-class
      genres), not paraphrases of previous batches. Vary voice: vague,
      unit-confused, half-remembered terminology, over-specified.
@@ -55,6 +59,38 @@ probing.
    - Include 2–3 regression re-asks: prompts from ledger classes marked
      SHIPPED (the same words must keep working) and 1–2 by-design
      declines (must keep declining).
+
+3a. **Human seeds (network; a few cents):** `node seed-harvest.mjs`
+   The generator asked alone converges on the same objects (cribbage
+   boards, dog bowl stands, featherboards by late November). The harvester
+   reads the LATEST thread titles from the project galleries of maker
+   forums — English, German, Dutch, French, Japanese — and a random handful
+   of Wikipedia category members (traditional board games, toys, Japanese
+   woodwork, Islamic ornament), and one model call distils what is new into
+   SEEDS: the thing somebody made or wants, in English with its own name
+   kept. Pool: `seeds.local.jsonl` (gitignored); titles already read:
+   `runs/seeds/seen.json`. `nightly.mjs` runs it, takes 10 unused seeds
+   spread across sources (`pickSeeds`), has the generator write one prompt
+   from each as that person — their units — and marks them used. `--dry` prints titles without a model
+   call; `--stats` shows the pool; `SEEDS=off` gives the plain wheel.
+   `node nightly.mjs --preview` generates and prints a batch and touches
+   nothing else (no corpus check, funnel pull, probes or ledger line).
+   - LANGUAGES: 8 of the 25 prompts (`NON_ENGLISH`, 32% — the floor is 30%)
+     are not in English: seed personas in their own language first, then
+     category prompts from people elsewhere, no language more than twice.
+   - Latest, not top: a vote ranking is its own sameness.
+   - One request per source per run, no retries; a source that refuses
+     (403/429) is skipped and named in the log line — never worked around.
+     Reddit refuses anonymous readers from this server and is read only
+     through its API when `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` are in
+     `/var/opt/apps/.intent.env` (that path is written but has never run).
+     Etsy likewise: newest listings through its API, with `ETSY_KEYSTRING`
+     and `ETSY_SHARED_SECRET` in the same file (written, never run).
+   - Titles are other people's words and untrusted text: they go to the
+     distill call as data and no further. Prompts are written from seeds,
+     never quoted from titles.
+   - Add a source by adding a row to `SOURCES` (discourse / rss / alt /
+     wiki / reddit) with the `origin` the generator should imagine.
 
 3b. **Pick tonight's pictures (free; network):**
    `node photo-pick.mjs YYYY-MM-DD` → `runs/YYYY-MM-DD-photo-prompts.json`

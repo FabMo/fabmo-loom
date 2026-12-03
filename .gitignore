@@ -8,6 +8,8 @@ app/guests.local.mjs
 # synth-probe run artifacts + real-user data (the harness is public, the
 # users' prompt text and operational state are not)
 tools/synth-probe/corpus.local.jsonl
+# human seeds for the generator, distilled from public forum titles (seed-harvest.mjs)
+tools/synth-probe/seeds.local.jsonl
 tools/synth-probe/results*.jsonl
 tools/synth-probe/runs/
 tools/synth-probe/funnel-cursor.json
