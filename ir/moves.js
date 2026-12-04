@@ -17,6 +17,14 @@
 //                                            tool (posts emit TR/S with it)
 //   {type:'comment',    text}
 //
+// A TANGENTIAL KNIFE adds one thing: the blade must point along the cut.
+// rapid and linear moves may carry `b` — the BLADE HEADING in degrees,
+// counter-clockwise from +X (the direction of travel the blade is aligned
+// for), continuous within a cut (it may run past ±180). A move with only `b`
+// turns the blade in place. A toolchange to a knife carries kind:'knife'.
+// The heading is machine-neutral; each post turns it into its own axis word
+// (ShopBot: the B axis runs the other way, B = −heading).
+//
 // Coordinates are job-space, absolute. Units are whatever the surrounding
 // Job declares (canonical: inches). Z=0 is stock top, negative into material.
 
@@ -28,6 +36,19 @@ export function movesToSbp(moves) {
   // toolchange in a stream is therefore where the spindle starts — posts
   // must not C6 in their header when the stream contains a toolchange.
   let spindleOn = false;
+  // A tangential knife is not a spindle tool: it is switched on by outputs,
+  // offset from the spindle (VO), and steered by the B axis. This is the
+  // tangential_knife app's proven header and footer, owned once here.
+  let knifeOn = false;
+  const B = h => (-h).toFixed(3);              // ShopBot knife: B = −heading
+  const knifeOff = () => {
+    if (!knifeOn) return;
+    sbp += `JB,${B(0)}\n`;
+    sbp += `VO,0\n`;
+    sbp += `SO,6,0\n`;
+    sbp += `SO,5,0\n`;
+    knifeOn = false;
+  };
 
   moves.forEach(move => {
     if (move.type === 'comment') {
@@ -43,7 +64,28 @@ export function movesToSbp(moves) {
       return;
     }
 
+    if (move.type === 'toolchange' && move.kind === 'knife') {
+      if (knifeOn) return;
+      if (spindleOn) sbp += `C7\n`;
+      spindleOn = false;
+      sbp += `'Tool change: ${move.name ?? 'tangential knife'}\n`;
+      sbp += `C#,92 'Load Knife Settings\n`;
+      sbp += `IF &ATC = 1 Then GoSub EMPTY_SPINDLE\n`;
+      sbp += `IF &ATC = 2 Then GoSub EMPTY_SPINDLE\n`;
+      sbp += `IF &ATC = 4 Then GoSub EMPTY_SPINDLE\n`;
+      sbp += `VO,1,&Knife_X_offset,&Knife_Y_offset 'Knife offsets from C:/sbParts/Custom/KnifeSettings.sbc\n`;
+      sbp += `SF,0\n`;
+      sbp += `&PWSafeZ = ${lastPos.z.toFixed(3)}\n`;
+      sbp += `JZ,${lastPos.z.toFixed(6)}\n`;
+      sbp += `SO,5,1\n`;
+      sbp += `PAUSE 2\n`;
+      sbp += `SO,6,1\n`;
+      knifeOn = true;
+      return;
+    }
+
     if (move.type === 'toolchange') {
+      knifeOff();
       if (spindleOn) sbp += `C7\n`;
       sbp += `'Tool change: T${move.tool}${move.name ? ' (' + move.name + ')' : ''}\n`;
       sbp += `&Tool = ${move.tool}\n`;
@@ -58,6 +100,14 @@ export function movesToSbp(moves) {
     const x = move.x !== undefined ? move.x : lastPos.x;
     const y = move.y !== undefined ? move.y : lastPos.y;
     const z = move.z !== undefined ? move.z : lastPos.z;
+
+    if (move.b !== undefined && (move.type === 'rapid' || move.type === 'linear')) {
+      const still = move.x === undefined && move.y === undefined && move.z === undefined;
+      if (move.type === 'rapid') sbp += still ? `JB,${B(move.b)}\n` : `J5,${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)},,${B(move.b)}\n`;
+      else sbp += `M5,${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)},,${B(move.b)}\n`;
+      lastPos = { x, y, z };
+      return;
+    }
 
     if (move.type === 'rapid') {
       if (move.x === undefined && move.y === undefined) {
@@ -87,6 +137,7 @@ export function movesToSbp(moves) {
       lastPos = { x, y, z };
     }
   });
+  knifeOff();
   return sbp;
 }
 

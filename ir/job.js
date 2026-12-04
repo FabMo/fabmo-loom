@@ -9,6 +9,11 @@
 //     safeZ,                         // retract height, > 0
 //     spindleSpeed,                  // default rpm; tools may override
 //     tools: { [n]: { name, rpm? } },// tool table, keyed by tool number
+//                                    // a tangential knife is { name,
+//                                    // kind:'knife', diameter (nominal, a
+//                                    // point), bladeWidth, maxTurnDeg? } —
+//                                    // its moves carry blade headings (`b`,
+//                                    // see moves.js) and verifyJob checks them
 //     operations: [ Operation ]
 //   }
 //   Operation {
@@ -51,6 +56,7 @@ export function composeJob(job) {
         tool: op.tool,
         name: job.tools?.[op.tool]?.name,
         rpm: job.tools?.[op.tool]?.rpm ?? job.spindleSpeed,
+        ...(job.tools?.[op.tool]?.kind === 'knife' ? { kind: 'knife' } : {}),
       });
       currentTool = op.tool;
       // After a tool change Z position is not trustworthy — re-assert safe Z.
@@ -107,10 +113,29 @@ export function postJobToSbp(job, moves, { title = 'Seams composer' } = {}) {
   lines.push(movesToSbp(moves));
   lines.push('C7');
   lines.push('END');
+  if (usesKnife(moves)) {
+    // the knife header's subroutine: an ATC machine drops whatever bit is
+    // in the spindle before the knife comes down beside it
+    lines.push('EMPTY_SPINDLE:');
+    lines.push('C#,89');
+    lines.push('IF &ToolIN = 0 Then GOTO ALREADY_EMPTY');
+    lines.push('&tool = 0');
+    lines.push('C9');
+    lines.push('ALREADY_EMPTY:');
+    lines.push('Return');
+  }
   return lines.join('\n');
 }
 
+const usesKnife = moves => moves.some(m => m.type === 'toolchange' && m.kind === 'knife');
+
 export function postJobToGcode(job, moves, { title = 'Seams composer' } = {}) {
+  if (usesKnife(moves)) {
+    // There is no G-code convention here for a tangential knife (blade
+    // steering, the knife's own on/off and offsets). A program that left
+    // those out would drag a blade sideways — post nothing that moves.
+    return [`(${title})`, '(This job uses a tangential knife. Only the ShopBot .sbp post knows how to drive one — no G-code was written.)', 'M2', ''].join('\n');
+  }
   const lines = [];
   lines.push(`(${title})`);
   lines.push(`(Stock: ${job.stock.w} x ${job.stock.h} x ${job.stock.thickness} ${job.units})`);

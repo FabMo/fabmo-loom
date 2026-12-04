@@ -28,6 +28,13 @@
 //   another sheet of a multi-setup layout). It is not in this board, so
 //   it has no flat pose: it sits at its assembled pose and fades in
 //   ghosted as the blend runs, so the whole piece is always on show.
+// - `hinge: "<panel id>"` says this panel is FOLDED from that one (a
+//   cardboard wall on its base, a slat's leg on its top): one part, never
+//   cut apart. It does not fly on its own — it rides its parent and swings
+//   about the fold line (the line the two poses share), opening from flat
+//   to its folded angle as the parent travels. Chains work (a rim on a
+//   wall on a base). A hinge naming a missing or other-sheet panel is
+//   ignored and the panel tweens freely as before.
 
 import * as THREE from 'three';
 import { meshTheme, themedSurfaceMaterial, themedSideMaterial } from './view3d.mjs';
@@ -133,10 +140,42 @@ export function buildAssemblyLayer(assemblies, placement, stock) {
       m0.decompose(p0, q0, s);
       m1.decompose(p1, q1, s);
       group.add(node);
-      parts.push({ node, p0, q0, p1, q1, active, id: panel.id, setup: panel.setup ?? 1 });
+      parts.push({ node, p0, q0, p1, q1, m0, m1, active, id: panel.id, setup: panel.setup ?? 1, hingeId: panel.hinge, asm });
     }
   }
-  const activeParts = parts.filter((p) => p.active);
+  // folded panels: the fold as a rotation about the hinge line, in the
+  // PARENT's frame. rel0/rel1 are the child's pose relative to its parent
+  // lying flat and folded; D = rel1·rel0⁻¹ is the fold itself.
+  for (const part of parts) {
+    if (!part.active || part.hingeId === undefined) continue;
+    const parent = parts.find((q) => q !== part && q.asm === part.asm && q.id === part.hingeId && q.active);
+    if (!parent) continue;
+    let loop = false;
+    for (let q = parent; q; q = q.parent) if (q === part) loop = true;
+    if (loop) continue;
+    const rel0 = part.m0.clone().premultiply(parent.m0.clone().invert());
+    const rel1 = part.m1.clone().premultiply(parent.m1.clone().invert());
+    const D = rel1.clone().multiply(rel0.clone().invert());
+    const dq = new THREE.Quaternion(), dt = new THREE.Vector3(), ds = new THREE.Vector3();
+    D.decompose(dt, dq, ds);
+    if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+    const angle = 2 * Math.acos(Math.min(1, dq.w));
+    const axis = new THREE.Vector3(dq.x, dq.y, dq.z);
+    const fold = { rel0, angle, axis: null, c: new THREE.Vector3(), slide: dt.clone() };
+    if (angle > 1e-6 && axis.lengthSq() > 1e-18) {
+      axis.normalize();
+      // a rotation about a line through c: x → R(x − c) + c + (slide along the axis)
+      const along = axis.clone().multiplyScalar(dt.dot(axis));
+      const perp = dt.clone().sub(along);
+      fold.axis = axis;
+      fold.c = perp.clone().add(new THREE.Vector3().crossVectors(axis, perp).multiplyScalar(1 / Math.tan(angle / 2))).multiplyScalar(0.5);
+      fold.slide = along;
+    }
+    part.parent = parent;
+    part.fold = fold;
+  }
+  // only free parts take a turn in the fly-in order; folded panels ride
+  const activeParts = parts.filter((p) => p.active && !p.parent);
   activeParts.forEach((p, i) => { p.k = i; });
 
   // panels lift over an arc as they travel — enough to clear the board,
@@ -146,6 +185,23 @@ export function buildAssemblyLayer(assemblies, placement, stock) {
 
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
+  const mA = new THREE.Matrix4(), mB = new THREE.Matrix4(), vA = new THREE.Vector3();
+  // a folded panel: parent's matrix · fold(f) · rel0, parents first
+  function ride(part, stamp) {
+    if (part.stamp === stamp) return;
+    part.stamp = stamp;
+    if (part.parent.parent) ride(part.parent, stamp);
+    const f = part.fold, ti = part.parent.ti ?? 0;
+    const e = ti * ti * (3 - 2 * ti);            // ease the fold
+    if (f.axis) {
+      quat.setFromAxisAngle(f.axis, f.angle * e);
+      vA.copy(f.c).applyQuaternion(quat).negate().add(f.c).addScaledVector(f.slide, e);
+      mA.compose(vA, quat, UNIT);
+    } else mA.makeTranslation(f.slide.x * e, f.slide.y * e, f.slide.z * e);
+    part.ti = ti;
+    part.node.matrix.copy(part.parent.node.matrix).multiply(mA).multiply(f.rel0);
+  }
+  let stamp = 0;
   function setBlend(t) {
     const tc = Math.min(1, Math.max(0, t));
     ghostFace.opacity = ghostSide.opacity = GHOST_OPACITY * tc;
@@ -156,13 +212,17 @@ export function buildAssemblyLayer(assemblies, placement, stock) {
         part.node.matrix.compose(part.p1, part.q1, UNIT);
         continue;
       }
+      if (part.parent) continue;
       const lead = n > 1 ? (part.k / (n - 1)) * STAGGER : 0;
       const ti = Math.min(1, Math.max(0, t * (1 + STAGGER) - lead));
       pos.copy(part.p0).lerp(part.p1, ti);
       pos.z += Math.sin(Math.PI * ti) * lift;
       quat.copy(part.q0).slerp(part.q1, ti);
       part.node.matrix.compose(pos, quat, UNIT);
+      part.ti = ti;
     }
+    stamp++;
+    for (const part of parts) if (part.parent) ride(part, stamp);
   }
   setBlend(0);
 
@@ -177,7 +237,7 @@ export function buildAssemblyLayer(assemblies, placement, stock) {
   return {
     group, setBlend, dispose,
     count: parts.length,
-    activeCount: activeParts.length,
+    activeCount: parts.filter((p) => p.active).length,
     ghostCount: parts.length - activeParts.length,
     parts,
   };

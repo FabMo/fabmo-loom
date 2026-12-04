@@ -17,7 +17,7 @@ machine with a real spindle. These rules are not style preferences.
    verifier's geometry is deliberately independent of the strategies'
    kernels so a shared bug cannot self-certify — keep it that way.
 3. **Declare targets.** An operation should carry `target:` (a
-   `{type:'region', ...}` or `{type:'heightmap', ...}` declaration of
+   `{type:'region', ...}`, `{type:'heightmap', ...}` or `{type:'paths', ...}` declaration of
    what it intends to machine). Strategies here return one; pass it
    through. Motion without a declaration gets only the basic motion
    checks — that's a weaker guarantee, not a shortcut.
@@ -65,6 +65,10 @@ machine with a real spindle. These rules are not style preferences.
 - `strategies/surface-raster.js` — ballnose 3D raster over a heightmap.
 - `strategies/bore.js`, `strategies/chamfer.js` — helical bores; vee/ball
   edge-breaks.
+- `strategies/knife.js`, `strategies/groove.js` — cuts that are LINES, not
+  area: a steered tangential knife (through cuts, part-depth slits) and a
+  bit run down a line at one depth (V-grooved fold lines). See "The
+  tangential knife" below.
 - `adapters/terrain.js` — reference lowering adapter.
 - `intent/` — schema-constrained NL→actions parsing. The ONLY place an
   LLM output touches the pipeline, and it emits *parameters*, never
@@ -132,6 +136,50 @@ and which warn. Promote a check to `error` only after
 `tools/synth-probe/machinability-sweep.mjs` has counted what it would
 refuse across the corpus (run it with 2 workers — the server has 3 GB).
 Never relax a threshold to make a job pass; fix the planner.
+
+## The tangential knife
+
+Sheet goods that fold (cardboard, corrugated plastic, foam board) are cut
+with a zero-kerf blade that must POINT ALONG THE CUT. It is on the rail,
+not beside it:
+
+- **Moves** — `rapid` and `linear` may carry `b`, the blade heading in
+  degrees counter-clockwise from +X, continuous within a cut. A move with
+  only `b` turns the blade in place. The heading is machine-neutral;
+  `movesToSbp` makes it the ShopBot B word (B = −heading, `M5`/`J5`/`JB`).
+  Placement and frame transforms turn `b` with the op.
+- **Tool** — `{ name, kind: 'knife', diameter: 0.002, bladeWidth,
+  maxTurnDeg? }`. The diameter is nominal (a point, like a V-carve's tip):
+  a knife has no kerf. It is not a rack bit and takes no `&Tool`/`C9`; a
+  toolchange to it posts the knife's own header (spindle off, `C#,92`,
+  offsets, outputs on) and leaving it posts the footer. `postJobToGcode`
+  writes NO motion for a job that uses one — there is no G-code convention
+  for it here, and a program without steering would drag the blade.
+- **Target** — `{ type: 'paths', paths: [{ points, depth, closed? }] }`.
+  Used by the knife and by grooves. The verifier checks, by brute force
+  and independently of the strategies: no cutting sample off a declared
+  line; none deeper than its line allows (so a slit cannot become a cut);
+  every declared line cut to its depth. That last one is an ERROR, not a
+  coverage warning: an uncut stretch of outline is a part still in the sheet.
+- **Steering** — checked on every knife op, target or not: the blade points
+  along each cutting move as it starts (2°); it turns only while travelling,
+  over at most its own width and by at most `maxTurnDeg`; never in place in
+  the material; no arcs. `generateKnifeCuts` plans to exactly these rules
+  (straight to one blade-width short of a corner, swing over the last
+  blade-width, lift and turn in the air past the limit).
+- **Through means the stock thickness.** The motion rule "no cut below the
+  stock bottom" applies to a knife like any tool, so a through cut is
+  planned to exactly −thickness. If a blade needs to bite the mat, that is
+  a Z-zero or declared-thickness decision at the machine, not an overcut
+  in the program.
+- **Not judged yet:** the machinability gate skips point-diameter tools, so
+  a knife-freed part gets no retention verdict. Zero kerf leaves the part
+  seated in its sheet, but small parts on a vacuum bed are an open question.
+
+`test/knife-test.mjs` is the gauntlet: clean output accepted by the
+verifier and by its own brute-force walk, twelve sabotages rejected with
+measured numbers. The first user is the Fold Studio guest (`fold_design`),
+mounted per deployment like every guest.
 
 ## Adding a strategy
 
@@ -594,6 +642,11 @@ possible macro-strategy. The contract a guest must satisfy:
    several sheets/fixturings, return EVERY panel with `setup: n`
    (1-based) and `active: false` on the ones this weave does not cut —
    the view shows the whole piece with the other sheets' panels ghosted.
+   A panel may carry `hinge: "<panel id>"` when it is FOLDED from that
+   panel, not cut free of it (sheet goods: a wall on its base, a slat's
+   leg on its top). It then rides its parent and swings about the fold
+   line both poses share, so a folded part arrives in one piece; chains
+   work, and a hinge naming a missing or other-sheet panel is ignored.
    A multi-sheet entry also returns `setups: { count, current, groups:
    [[panel ids]…] }`: Loom's sheet picker flips the entry's `setup`
    param (a bindable number, 1-based) through them and re-weaves, and

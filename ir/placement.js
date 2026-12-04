@@ -67,6 +67,7 @@ export function applyPlacement(moves, placement = {}, unitScale = 1) {
       y: lx * sin + ly * cos + ty,
       z: pos.z * sz,
     };
+    if (m.b !== undefined) out.b = m.b + rotateDeg;     // a knife's blade heading turns with the op
     if (m.type === 'arc') {
       const li = (m.i ?? 0) * sxy;
       const lj = (m.j ?? 0) * sxy;

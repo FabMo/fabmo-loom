@@ -76,5 +76,45 @@ console.log('--- layer: ghosts of the other sheet, active panels travel ---');
   layer.dispose();
 }
 
+console.log('--- hinged panels: a folded part stays in one piece as it flies ---');
+{
+  // a channel cut flat as leg | top | leg along x (2 + 6 + 2), 4 wide, 0.16 thick; folded, the legs hang down
+  const T = 0.16;
+  const mk = (id, x0, x1, world, hinge) => ({ id, thickness: T, rings: [rect(x0, 0, x1, 4)], sheet: { x: 0, y: 0, rot: 0 }, world, ...(hinge ? { hinge } : {}) });
+  // world (Y-up): top lies level at height 5 with its material below (u×v = −Y); ring (a,b) → origin + a·u + b·v
+  const top = mk('top', 2, 8, { origin: [-2, 5, 0], u: [1, 0, 0], v: [0, 0, 1] });
+  const legA = mk('leg a', 0, 2, { origin: [0, 3, 0], u: [0, 1, 0], v: [0, 0, 1] }, 'top');        // a=2 at the hinge (0,5)
+  const legB = mk('leg b', 8, 10, { origin: [6, 13, 0], u: [0, -1, 0], v: [0, 0, 1] }, 'top');      // a=8 at the hinge (6,5)
+  const asm = [{ box: [6, 5, 4], panels: [legA, top, legB] }];
+  const layer = buildAssemblyLayer(asm, { x: 0, y: 0 }, { w: 12, h: 6, thickness: T });
+  const free = buildAssemblyLayer([{ box: [6, 5, 4], panels: [legA, top, legB].map(({ hinge, ...q }) => q) }], { x: 0, y: 0 }, { w: 12, h: 6, thickness: T });
+  const at = (L, id, a, b) => { const n = L.parts.find((q) => q.id === id).node; const e = n.matrix.elements; return [e[0] * a + e[4] * b + e[12], e[1] * a + e[5] * b + e[13], e[2] * a + e[6] * b + e[14]]; };
+  const gap = (L, bl) => { L.setBlend(bl); let g = 0; for (const [id, a] of [['leg a', 2], ['leg b', 8]]) for (const b of [0, 4]) { const p = at(L, id, a, b), q = at(L, 'top', a, b); g = Math.max(g, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); } return g; };
+  // hinged and free layers agree at both ends...
+  let same = 0;
+  for (const bl of [0, 1]) { layer.setBlend(bl); free.setBlend(bl); for (const id of ['leg a', 'top', 'leg b']) for (const [a, b] of [[0, 0], [10, 4]]) { const p = at(layer, id, a, b), q = at(free, id, a, b); same = Math.max(same, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); } }
+  if (same < 1e-6) pass('hinged panels start flat in the board and end at their assembled pose, exactly as before');
+  else fail(`hinged ends differ from the plain tween by ${same}`);
+  // ...but in between the legs stay ON the fold line of their top; free panels drift apart
+  const mids = [0.2, 0.4, 0.5, 0.7, 0.9].map((bl) => gap(layer, bl));
+  const drift = Math.max(...[0.2, 0.4, 0.5, 0.7, 0.9].map((bl) => gap(free, bl)));
+  if (Math.max(...mids) < 1e-6) pass(`legs stay attached along the fold all the way (max gap ${Math.max(...mids).toExponential(1)}; unhinged they part by ${drift.toFixed(2)}")`);
+  else fail(`a hinged leg left its fold line: gaps ${mids.map((g) => g.toFixed(4))}`);
+  if (drift > 0.05) pass('…and the test would have caught it: the same panels without hinges do come apart');
+  else fail(`the unhinged control never separated (${drift})`);
+  // the fold opens steadily: half way it is neither flat nor fully folded
+  layer.setBlend(0.5);
+  const n = layer.parts.find((q) => q.id === 'leg a').node.matrix.elements, m = layer.parts.find((q) => q.id === 'top').node.matrix.elements;
+  const cosA = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
+  if (cosA > 0.05 && cosA < 0.99) pass(`half way the leg is part folded (${(Math.acos(cosA) * 180 / Math.PI).toFixed(0)}° of 90°)`);
+  else fail(`half-way fold cos ${cosA}`);
+  // a hinge to nowhere is ignored
+  const lost = buildAssemblyLayer([{ box: [6, 5, 4], panels: [{ ...legA, hinge: 'nope' }, top] }], { x: 0, y: 0 }, { w: 12, h: 6, thickness: T });
+  lost.setBlend(0.5);
+  if (lost.parts.every((q) => !q.parent)) pass('a hinge naming a missing panel falls back to the free tween');
+  else fail('dangling hinge was honoured');
+  layer.dispose(); free.dispose(); lost.dispose();
+}
+
 console.log(failures === 0 ? '\nALL ASSEMBLY3D CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

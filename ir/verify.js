@@ -35,6 +35,20 @@
 //                      brute-forced here INDEPENDENTLY of the strategies'
 //                      kernel code (a shared bug must not self-certify)
 //                    - mask: tool center stays inside the declared mask
+//                  { type:'paths', paths:[{ points, depth, closed? }] }
+//                    a cut that is LINES, not area — a knife's cuts and
+//                    scores, a V-bit's fold grooves:
+//                    - stray: every cutting sample lies on a declared line
+//                    - depth: no sample deeper than the line it is on allows
+//                    - coverage: every declared line is cut to its depth —
+//                      an ERROR here, because an uncut stretch of an outline
+//                      is a part that does not come out of the sheet
+//   knife        a tool of kind 'knife' is steered: moves carry the blade
+//                heading `b` (moves.js). Checked on every op that uses one,
+//                target or not: the blade points along each cutting move as
+//                it starts; it turns only while travelling, over no more
+//                than its own width and by no more than its turn limit;
+//                never in place in the material; never along an arc.
 //
 // Targets are op-local (like op.moves) and are transformed by the op's
 // placement. Heightmap targets do not support rotated placements.
@@ -253,6 +267,9 @@ export function verifyJob(job, composedMoves, opts = {}) {
       }
     }
 
+    // ---- a steered blade ----
+    if (tool.kind === 'knife' && fp.cuts) checkKnifeMotion(name, placed, tool, errors);
+
     // ---- declared target ----
     if (op.target && fp.cuts) {
       if (!radius) {
@@ -266,6 +283,8 @@ export function verifyJob(job, composedMoves, opts = {}) {
         targetStats.push(checkRegionTarget(name, target, polylines, fp, radius, gougeTol, coverageWarnPct, errors, warnings));
       } else if (target.type === 'profile') {
         targetStats.push(checkProfileTarget(name, target, polylines, fp, radius, gougeTol, errors));
+      } else if (target.type === 'paths') {
+        targetStats.push(checkPathsTarget(name, target, polylines, gougeTol, errors));
       } else if (target.type === 'heightmap') {
         targetStats.push(checkHeightmapTarget(name, target, polylines, radius, tool, surfaceGougeTol, errors));
       } else {
@@ -431,6 +450,12 @@ function transformTarget(target, placement = {}, unitScale = 1, errors, name) {
       ? { type: 'profile', side: target.side ?? 'outside', ...base }
       : { type: 'region', ...base };
   }
+  if (target.type === 'paths') {
+    return {
+      type: 'paths',
+      paths: (target.paths ?? []).map(p => ({ points: p.points.map(pt), depth: p.depth * unitScale, closed: !!p.closed })),
+    };
+  }
   if (target.type === 'heightmap') {
     if (rotateDeg !== 0) {
       errors.push(`"${name}": heightmap target does not support rotated placement`);
@@ -550,6 +575,109 @@ function checkProfileTarget(name, target, polylines, fp, radius, gougeTol, error
   }
 
   return { name, type: 'profile', side, samples, depthViolations, intrusionArea: round3(intrusionArea) };
+}
+
+// LINES, not area. Brute force on purpose and independent of the strategies:
+// distance from every motion sample to the declared segments, and from every
+// declared sample to the motion.
+function checkPathsTarget(name, target, polylines, tol, errors) {
+  const STEP = 0.02;
+  const declared = [];                              // { ax, ay, bx, by, depth }
+  for (const p of target.paths) {
+    const pts = p.closed ? [...p.points, p.points[0]] : p.points;
+    for (let i = 1; i < pts.length; i++) declared.push({ ax: pts[i - 1].x, ay: pts[i - 1].y, bx: pts[i].x, by: pts[i].y, depth: p.depth });
+  }
+  // closest point on segment (ax,ay)-(bx,by): returns [distance, t]
+  const near = (x, y, s) => {
+    const dx = s.bx - s.ax, dy = s.by - s.ay, L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / L2)) : 0;
+    return [Math.hypot(x - (s.ax + dx * t), y - (s.ay + dy * t)), t];
+  };
+
+  // 1. the motion against the declaration
+  let samples = 0, stray = 0, deep = 0, deepest = 0, firstStray = null;
+  const motion = [];                                // cutting segments, for step 2
+  for (const line of polylines) {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1], b = line[i];
+      if (a.z < -EPS || b.z < -EPS) motion.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z });
+      const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      const n = Math.max(1, Math.ceil(len / STEP));
+      for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+        const t = k / n, x = a.x + t * (b.x - a.x), y = a.y + t * (b.y - a.y), z = a.z + t * (b.z - a.z);
+        if (z >= -EPS) continue;
+        samples++;
+        let allowed = -1;
+        for (const s of declared) if (s.depth > allowed && near(x, y, s)[0] <= tol) allowed = s.depth;
+        if (allowed < 0) { stray++; if (!firstStray) firstStray = { x, y, z }; }
+        else if (z < -allowed - tol) { deep++; deepest = Math.min(deepest, z); }
+      }
+    }
+  }
+  if (stray > 0) errors.push(`"${name}" cuts off its declared lines: ${stray}/${samples} samples, first at (${fmt3(firstStray.x)}, ${fmt3(firstStray.y)}, ${fmt3(firstStray.z)})`);
+  if (deep > 0) errors.push(`"${name}" cuts deeper than the line it is on allows: ${deep} samples, deepest Z=${fmt3(deepest)}`);
+
+  // 2. the declaration against the motion
+  let total = 0, uncut = 0, firstUncut = null;
+  for (const s of declared) {
+    const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+    const n = Math.max(1, Math.ceil(len / STEP));
+    total += len;
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, x = s.ax + t * (s.bx - s.ax), y = s.ay + t * (s.by - s.ay);
+      let cut = false;
+      for (const m of motion) {
+        const [d, tm] = near(x, y, m);
+        if (d <= tol && m.az + tm * (m.bz - m.az) <= -s.depth + tol) { cut = true; break; }
+      }
+      if (!cut) { uncut += len / n; if (!firstUncut) firstUncut = { x, y }; }
+    }
+  }
+  if (uncut > Math.max(0.02, 0.005 * total)) {
+    errors.push(`"${name}" leaves ${uncut.toFixed(3)} of its ${total.toFixed(3)} declared line length uncut (or not to depth), first near (${fmt3(firstUncut.x)}, ${fmt3(firstUncut.y)})`);
+  }
+  return { name, type: 'paths', samples, stray, depthViolations: deep, declaredLength: round3(total), uncutLength: round3(uncut) };
+}
+
+// A tangential knife cuts only along its blade. Read from the placed motion.
+function checkKnifeMotion(name, placed, tool, errors) {
+  const width = tool.bladeWidth;
+  if (!(width > 0)) { errors.push(`"${name}": knife tool declares no bladeWidth — blade steering cannot be verified`); return; }
+  const maxTurn = tool.maxTurnDeg ?? 120;
+  const ALIGN = 2;                                  // degrees
+  const off = (a, b) => { let d = (a - b) % 360; if (d > 180) d -= 360; if (d < -180) d += 360; return Math.abs(d); };
+  const pos = { x: 0, y: 0, z: 0, b: undefined };
+  let unset = 0, arcs = 0, inPlace = 0, misaligned = 0, worst = 0, worstAt = null, longTurns = 0, bigTurns = 0, firstBad = null;
+  for (const m of placed) {
+    if (m.type !== 'rapid' && m.type !== 'linear' && m.type !== 'arc') continue;
+    const next = {
+      x: m.x !== undefined ? m.x : pos.x, y: m.y !== undefined ? m.y : pos.y,
+      z: m.z !== undefined ? m.z : pos.z, b: m.b !== undefined ? m.b : pos.b,
+    };
+    const below = pos.z < -EPS || next.z < -EPS;
+    if (below && m.type !== 'rapid') {
+      const dxy = Math.hypot(next.x - pos.x, next.y - pos.y);
+      const turn = pos.b === undefined || next.b === undefined ? 0 : Math.abs(next.b - pos.b);
+      if (m.type === 'arc') arcs++;
+      else if (pos.b === undefined) unset++;
+      else if (dxy < 1e-6) { if (turn > 0.01) { inPlace++; firstBad ??= { ...next }; } }
+      else {
+        const miss = off(pos.b, Math.atan2(next.y - pos.y, next.x - pos.x) * 180 / Math.PI);
+        if (miss > ALIGN) { misaligned++; if (miss > worst) { worst = miss; worstAt = { ...pos }; } }
+        if (turn > 0.01) {
+          if (dxy > width * 1.01 + 1e-6) { longTurns++; firstBad ??= { ...next }; }
+          if (turn > maxTurn + 0.01) { bigTurns++; firstBad ??= { ...next }; }
+        }
+      }
+    }
+    Object.assign(pos, next);
+  }
+  if (arcs) errors.push(`"${name}": ${arcs} arc move(s) in the material with a knife — a blade is steered along straight moves only`);
+  if (unset) errors.push(`"${name}": ${unset} knife cutting move(s) with no blade heading set`);
+  if (misaligned) errors.push(`"${name}": the blade is not pointing along ${misaligned} cutting move(s) as they start — worst ${worst.toFixed(1)}° off at (${fmt3(worstAt.x)}, ${fmt3(worstAt.y)}); a knife dragged sideways tears the sheet or snaps`);
+  if (inPlace) errors.push(`"${name}": the blade turns in place in the material ${inPlace} time(s), first at (${fmt3(firstBad.x)}, ${fmt3(firstBad.y)}) — lift to turn`);
+  if (longTurns) errors.push(`"${name}": the blade turns over more than its own width (${width}) of travel ${longTurns} time(s)`);
+  if (bigTurns) errors.push(`"${name}": the blade turns more than ${maxTurn}° in the material ${bigTurns} time(s) — lift to turn that far`);
 }
 
 function checkHeightmapTarget(name, target, polylines, radius, tool, gougeTol, errors) {

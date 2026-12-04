@@ -549,10 +549,12 @@ function frameTransformers(frame) {
   const moves = (arr) => {
     let last = { x: 0, y: 0 };   // ops open with a rapid XY, so this never leaks
     return arr.map((m) => {
-      if (m.x === undefined && m.y === undefined) return { ...m };
+      // a knife's blade heading (`b`) turns with the frame
+      const turned = m.b !== undefined ? { b: m.b + (frame.rot ?? 0) } : null;
+      if (m.x === undefined && m.y === undefined) return { ...m, ...turned };
       const x = m.x ?? last.x, y = m.y ?? last.y;
       last = { x, y };
-      const out = { ...m, ...pt({ x, y }) };
+      const out = { ...m, ...pt({ x, y }), ...turned };
       if (m.i !== undefined || m.j !== undefined) {
         // arc centers are relative vectors: rotate, don't translate;
         // rotation is proper so `cw` is preserved
@@ -588,6 +590,7 @@ function applyFrame(r, frame, opId) {
     }
     if (sub.moves) sub.moves = t.moves(sub.moves);
     if (sub.target?.rings) sub.target = { ...sub.target, rings: sub.target.rings.map(t.ring) };
+    if (sub.target?.type === 'paths') sub.target = { ...sub.target, paths: sub.target.paths.map(q => ({ ...q, points: q.points.map(t.pt) })) };
     if (sub.previewRing) sub.previewRing = t.ring(sub.previewRing);
     if (sub.previewRegions) sub.previewRegions = sub.previewRegions.map(t.region);
     if (sub.previewHoles) sub.previewHoles = sub.previewHoles.map(t.pt);
@@ -1493,7 +1496,10 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     // a rack bit already claimed by an earlier spec falls through to a
     // synthetic number: two specs sharing one table entry would let one
     // spec's geometry stand in for the other's in the verifier's model
-    const hit = matchRack(r.tool);
+    // a tangential knife is not a rack bit: it hangs beside the spindle and
+    // is switched, not mounted, so it never claims or misses a rack number
+    const isKnife = r.tool.kind === 'knife';
+    const hit = isKnife ? null : matchRack(r.tool);
     let n, fromRack = false;
     if (hit && !(hit.number in tools)) {
       n = hit.number;
@@ -1505,7 +1511,7 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     } else {
       do { synth++; } while (taken.has(synth));
       n = synth;
-      if (rackAll.length) {
+      if (rackAll.length && !isKnife) {
         shapesWarnings.push(`no ${r.tool.name} in the tool rack — posted as tool ${n}; load that bit (and add it in Machine & tools) before running`);
       }
     }
@@ -1516,6 +1522,8 @@ export function runRecipe(recipe, controlValues, fonts, terrains = {}, shop = {}
     const t = { name: r.tool.name, diameter: r.tool.diameter };
     if (r.tool.kind) t.kind = r.tool.kind;
     if (r.tool.angleDeg) t.angleDeg = r.tool.angleDeg;
+    // the verifier checks a knife's steering against these
+    if (isKnife) { t.bladeWidth = r.tool.bladeWidth; if (r.tool.maxTurnDeg) t.maxTurnDeg = r.tool.maxTurnDeg; }
     // a rack bit's declared cutting length is its reach for the
     // machinability gate (absent: 4× diameter)
     if (fromRack && hit.maxDepth > 0) t.maxDepth = hit.maxDepth;
